@@ -43,6 +43,6 @@ Das ist alles. Alle späteren Updates kommen von selbst, ohne Gatekeeper-Meldung
 ## Eine neue Version veröffentlichen (macht normalerweise Claude)
 
 1. Den Code ändern und pushen.
-2. Einen Tag mit der neuen Versionsnummer setzen, zum Beispiel `git tag v3.2.0 && git push origin v3.2.0`.
+2. In der Datei `VERSION` die Nummer erhöhen, zum Beispiel auf `3.2.0`, und auf `main` pushen.
 3. GitHub Actions baut die App (Reiter „Actions“, dauert ca. 3 Minuten) und veröffentlicht das Release.
 4. Spätestens nach 6 Stunden hat sich deine App selbst aktualisiert.

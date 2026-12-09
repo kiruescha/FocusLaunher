@@ -1,10 +1,12 @@
-# Baut den Fokus-Launcher bei jedem Versions-Tag (z.B. v3.1.0) auf einem Mac von GitHub
-# und veröffentlicht ihn als Release. Die App lädt Updates von dort. Kostenlos für öffentliche Repos.
+# Baut den Fokus-Launcher auf einem Mac von GitHub, sobald sich die Datei VERSION auf main ändert,
+# und veröffentlicht ihn als Release "v<VERSION>". Die App lädt Updates von dort.
+# Kostenlos für öffentliche Repos.
 name: Release
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
+    paths: [VERSION, .github/workflows/release.yml]
   workflow_dispatch:
 
 permissions:
@@ -19,9 +21,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Version aus dem Tag übernehmen
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: echo "${GITHUB_REF_NAME#v}" > VERSION
+      - name: Version lesen und prüfen, ob es das Release schon gibt
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Release v$VERSION existiert schon – nichts zu tun."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Eigene Signatur einrichten (optional, behält Rechte nach Updates)
         if: env.SIGNING_P12 != ''
@@ -52,15 +64,15 @@ jobs:
           cat FokusLauncher.zip.sha256
 
       - name: Release veröffentlichen
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.version.outputs.exists == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          gh release create "$GITHUB_REF_NAME" FokusLauncher.zip FokusLauncher.zip.sha256 \
-            --title "Fokus-Launcher ${GITHUB_REF_NAME#v}" --generate-notes
+          gh release create "v$VERSION" FokusLauncher.zip FokusLauncher.zip.sha256 \
+            --target "$GITHUB_SHA" --title "Fokus-Launcher $VERSION" --generate-notes
 
-      - name: Build als Datei aufheben (bei manuellem Start)
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+      - name: Build als Datei aufheben
         uses: actions/upload-artifact@v4
         with:
           name: FokusLauncher
