@@ -1,0 +1,67 @@
+# Baut den Fokus-Launcher bei jedem Versions-Tag (z.B. v3.1.0) auf einem Mac von GitHub
+# und veröffentlicht ihn als Release. Die App lädt Updates von dort. Kostenlos für öffentliche Repos.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    env:
+      SIGNING_P12: ${{ secrets.SIGNING_P12 }}
+      SIGNING_P12_PASSWORD: ${{ secrets.SIGNING_P12_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version aus dem Tag übernehmen
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: echo "${GITHUB_REF_NAME#v}" > VERSION
+
+      - name: Eigene Signatur einrichten (optional, behält Rechte nach Updates)
+        if: env.SIGNING_P12 != ''
+        run: |
+          echo "$SIGNING_P12" | base64 --decode > cert.p12
+          security create-keychain -p ci build.keychain
+          security list-keychains -d user -s build.keychain login.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p ci build.keychain
+          security set-keychain-settings -lut 3600 build.keychain
+          security import cert.p12 -k build.keychain -P "$SIGNING_P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ci build.keychain
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain signing/FokusLauncher-Signing.cer
+          rm cert.p12
+          echo "SIGN_IDENTITY=FokusLauncher Signing" >> "$GITHUB_ENV"
+
+      - name: Bauen
+        run: |
+          export BUILD_NUMBER="${GITHUB_RUN_NUMBER}"
+          ./build.sh
+          codesign --verify --verbose build/FokusLauncher.app
+          codesign -dr - build/FokusLauncher.app
+
+      - name: Packen
+        run: |
+          ditto -c -k --keepParent build/FokusLauncher.app FokusLauncher.zip
+          shasum -a 256 FokusLauncher.zip > FokusLauncher.zip.sha256
+          cat FokusLauncher.zip.sha256
+
+      - name: Release veröffentlichen
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" FokusLauncher.zip FokusLauncher.zip.sha256 \
+            --title "Fokus-Launcher ${GITHUB_REF_NAME#v}" --generate-notes
+
+      - name: Build als Datei aufheben (bei manuellem Start)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: FokusLauncher
+          path: FokusLauncher.zip
