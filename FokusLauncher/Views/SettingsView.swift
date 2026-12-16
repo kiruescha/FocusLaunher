@@ -500,8 +500,16 @@ struct HotKeyRecorder: View {
                     }
                 }
             } label: {
-                Text(recording.isRecording ? "KOMBINATION DRÜCKEN …" : (spec.enabled ? spec.display : "KEIN KÜRZEL"))
-                    .frame(minWidth: 96)
+                Group {
+                    if recording.isRecording {
+                        Text("KOMBINATION DRÜCKEN …")
+                    } else if spec.enabled {
+                        KeyCombo(text: spec.display, size: 12, color: Theme.text)
+                    } else {
+                        Text("KEIN KÜRZEL")
+                    }
+                }
+                .frame(minWidth: 96)
             }
             .buttonStyle(KeyStyle(kind: recording.isRecording ? .primary : .normal, height: 26))
             .help("Klicken und neue Tastenkombination drücken")

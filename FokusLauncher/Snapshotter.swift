@@ -99,11 +99,11 @@ enum Snapshotter {
             ok = render(view, size: CGSize(width: 860, height: height), to: folder.appendingPathComponent(name)) && ok
         }
         state.previewChecks = oneIssue
-        settings(.check, "10-einstellungen-systemcheck.png", height: 720)
+        settings(.check, "10-einstellungen-systemcheck.png", height: 760)
         state.previewChecks = allGood
-        settings(.timer, "11-einstellungen-timer.png", height: 520)
-        settings(.keys, "12-einstellungen-kuerzel.png", height: 520)
-        if let uni { settings(.profile(uni.id), "13-einstellungen-profil.png", height: 1180) }
+        settings(.timer, "11-einstellungen-timer.png", height: 600)
+        settings(.keys, "12-einstellungen-kuerzel.png", height: 600)
+        if let uni { settings(.profile(uni.id), "13-einstellungen-profil.png", height: 1350) }
         settings(.system, "14-einstellungen-system.png", height: 640)
 
         // Inbox-Fenster
@@ -156,12 +156,9 @@ private struct IslandStage: View {
             HStack(spacing: 16) {
                 Image(systemName: "apple.logo").font(.system(size: 13))
                 Text("Goodnotes").font(.system(size: 13, weight: .semibold))
-                Text("Ablage").font(.system(size: 13))
-                Text("Bearbeiten").font(.system(size: 13))
                 Spacer()
-                Image(systemName: "wifi").font(.system(size: 13))
                 Image(systemName: "battery.75").font(.system(size: 14))
-                Text("Mi. 16. Dez. 14:32").font(.system(size: 13))
+                Text("14:32").font(.system(size: 13))
             }
             .foregroundStyle(Color.white.opacity(0.9))
             .padding(.horizontal, 16)
@@ -199,6 +196,7 @@ private struct WindowStage<Content: View>: View {
             .background(Theme.body)
             content
         }
+        .frame(maxHeight: .infinity, alignment: .top)
         .background(Theme.body)
     }
 }

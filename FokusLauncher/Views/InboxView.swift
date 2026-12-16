@@ -48,10 +48,19 @@ struct InboxView: View {
                         Image(systemName: "plus")
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(Theme.signal)
-                        PlainField(prompt: "Notiz oder Link · #Fach ordnet zu", text: $newText, size: 13, onSubmit: add)
+                        PlainField(prompt: "Notiz, Link, #Fach", text: $newText, size: 13, onSubmit: add)
                         Keycap(text: "⏎", dim: true)
                     }
                 }
+                InsetField {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Theme.textFaint)
+                        PlainField(prompt: "Suchen", text: $search, size: 13)
+                    }
+                }
+                .frame(width: 132)
                 IconKey(symbol: "doc.on.clipboard", size: 30, help: "Aus der Zwischenablage einfügen") {
                     inbox.pasteFromClipboard()
                 }
@@ -106,8 +115,10 @@ struct InboxView: View {
                     .allowsHitTesting(false)
                 }
             }
-            .onDrop(of: [.fileURL, .url, .plainText, .utf8PlainText], isTargeted: $isTargeted) { providers in
-                inbox.handleDrop(providers)
+            .liveOnly { list in
+                list.onDrop(of: [.fileURL, .url, .plainText, .utf8PlainText], isTargeted: $isTargeted) { providers in
+                    inbox.handleDrop(providers)
+                }
             }
 
             // Fußzeile
@@ -155,33 +166,22 @@ struct InboxView: View {
     }
 
     private var filterBar: some View {
-        HStack(spacing: 6) {
-            ScrollArea(axes: .horizontal) {
-                HStack(spacing: 5) {
-                    SelectorKey(title: "ALLE \(inbox.openCount)", selected: filter == .all, height: 22) { filter = .all }
-                    SelectorKey(title: "SPÄTER \(inbox.readLaterItems.count)", selected: filter == .readLater, height: 22) {
-                        filter = .readLater
-                    }
-                    ForEach(subjects, id: \.self) { subject in
-                        let count = inbox.items.filter { !$0.done && $0.subject?.lowercased() == subject.lowercased() }.count
-                        SelectorKey(title: "#\(subject.uppercased()) \(count)", selected: filter == .subject(subject), height: 22) {
-                            filter = .subject(subject)
-                        }
-                    }
-                    Spacer(minLength: 0)
+        ScrollArea(axes: .horizontal) {
+            HStack(spacing: 5) {
+                SelectorKey(title: "Alle \(inbox.openCount)", selected: filter == .all, height: 22) { filter = .all }
+                SelectorKey(title: "Später \(inbox.readLaterItems.count)", selected: filter == .readLater, height: 22) {
+                    filter = .readLater
                 }
-            }
-            .frame(height: 24)
-            InsetField {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Theme.textFaint)
-                    PlainField(prompt: "Suchen", text: $search, size: 12)
+                ForEach(subjects, id: \.self) { subject in
+                    let count = inbox.items.filter { !$0.done && $0.subject?.lowercased() == subject.lowercased() }.count
+                    SelectorKey(title: "#\(subject) \(count)", selected: filter == .subject(subject), height: 22) {
+                        filter = .subject(subject)
+                    }
                 }
+                Spacer(minLength: 0)
             }
-            .frame(width: 130)
         }
+        .frame(height: 24)
     }
 
     private func add() {
@@ -269,32 +269,37 @@ struct InboxRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture(count: 2) { inbox.open(item) }
-        .contextMenu {
-            Button(item.kind == .note ? "Kopieren" : "Öffnen") { inbox.open(item) }
-            if item.kind == .file {
-                Button("Im Finder zeigen") { inbox.reveal(item) }
-            }
-            Button("Inhalt kopieren") { inbox.copy(item) }
-            Divider()
-            Menu("Fach") {
-                ForEach(subjects, id: \.self) { subject in
-                    Button {
-                        inbox.setSubject(item, subject)
-                    } label: {
-                        if item.subject?.lowercased() == subject.lowercased() {
-                            Label(subject, systemImage: "checkmark")
-                        } else {
-                            Text(subject)
-                        }
+        .liveOnly { row in
+            row.contextMenu { menu }
+        }
+    }
+
+    @ViewBuilder
+    private var menu: some View {
+        Button(item.kind == .note ? "Kopieren" : "Öffnen") { inbox.open(item) }
+        if item.kind == .file {
+            Button("Im Finder zeigen") { inbox.reveal(item) }
+        }
+        Button("Inhalt kopieren") { inbox.copy(item) }
+        Divider()
+        Menu("Fach") {
+            ForEach(subjects, id: \.self) { subject in
+                Button {
+                    inbox.setSubject(item, subject)
+                } label: {
+                    if item.subject?.lowercased() == subject.lowercased() {
+                        Label(subject, systemImage: "checkmark")
+                    } else {
+                        Text(subject)
                     }
                 }
-                if !subjects.isEmpty { Divider() }
-                Button("Kein Fach") { inbox.setSubject(item, nil) }
             }
-            Button(item.readLater ? "Nicht mehr später lesen" : "Später lesen") { inbox.toggleReadLater(item) }
-            Button(item.done ? "Als offen markieren" : "Als erledigt markieren") { inbox.toggleDone(item) }
-            Divider()
-            Button("Löschen", role: .destructive) { inbox.remove(item) }
+            if !subjects.isEmpty { Divider() }
+            Button("Kein Fach") { inbox.setSubject(item, nil) }
         }
+        Button(item.readLater ? "Nicht mehr später lesen" : "Später lesen") { inbox.toggleReadLater(item) }
+        Button(item.done ? "Als offen markieren" : "Als erledigt markieren") { inbox.toggleDone(item) }
+        Divider()
+        Button("Löschen", role: .destructive) { inbox.remove(item) }
     }
 }

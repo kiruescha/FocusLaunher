@@ -232,7 +232,6 @@ struct MainIslandContent: View {
 struct IslandHeader: View {
     @EnvironmentObject private var controller: NotchController
     @EnvironmentObject private var state: AppState
-    @EnvironmentObject private var inbox: InboxStore
 
     private var statusText: String {
         if let toast = controller.toast { return toast.text }
@@ -257,7 +256,7 @@ struct IslandHeader: View {
                 .truncationMode(.tail)
                 .help(state.status)
             Spacer(minLength: 8)
-            IconKey(symbol: "tray.full", size: 24, badge: inbox.openCount,
+            IconKey(symbol: "tray.full", size: 24,
                     help: "Inbox-Fenster öffnen (\(state.config.inboxHotKey.display))") {
                 controller.collapseNow()
                 state.showInbox()
@@ -342,16 +341,21 @@ struct ProfileKey: View {
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(isActive ? Theme.text : Theme.textDim)
                     .frame(width: 18)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(profile.name)
-                        .font(Theme.sans(14, .semibold))
-                        .foregroundStyle(Theme.text)
-                        .lineLimit(1)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(profile.name)
+                            .font(Theme.sans(14, .semibold))
+                            .foregroundStyle(Theme.text)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if profile.hotKey.enabled {
+                            Keycap(text: profile.hotKey.display)
+                        }
+                    }
+                    // Die Beschreibung bekommt die ganze Breite unter Name und Kürzel.
                     Engraved(Self.summary(profile), size: 7.5, color: Theme.textFaint)
-                }
-                Spacer(minLength: 4)
-                if profile.hotKey.enabled {
-                    Keycap(text: profile.hotKey.display)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .padding(.horizontal, 2)
@@ -433,7 +437,7 @@ struct TimerModule: View {
             return "Bereit · \(s.focusMinutes)/\(s.shortBreakMinutes) min\(rounds)"
         }
         let round = s.totalRounds > 0 ? "Runde \(pomodoro.currentRound)/\(s.totalRounds)" : "Runde \(pomodoro.currentRound)"
-        return "\(pomodoro.phase.title) · \(round)" + (pomodoro.isRunning ? "" : " · Pause")
+        return "\(pomodoro.phase.title) · \(round)" + (pomodoro.isRunning ? "" : " · angehalten")
     }
 
     var body: some View {

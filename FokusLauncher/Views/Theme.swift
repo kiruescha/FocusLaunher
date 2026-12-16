@@ -298,7 +298,7 @@ struct SelectorKey: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 LED(color: Theme.signal, isOn: selected, size: 4)
-                Text(title)
+                Text(title.uppercased(with: Locale(identifier: "de_DE")))
             }
         }
         .buttonStyle(KeyStyle(kind: .normal, height: height))
@@ -310,8 +310,6 @@ struct IconKey: View {
     let symbol: String
     var size: CGFloat = 26
     var kind: KeyKind = .normal
-    var badge: Int = 0
-    var badgeColor: Color = Theme.signal
     var help: String = ""
     let action: () -> Void
 
@@ -320,20 +318,31 @@ struct IconKey: View {
             Image(systemName: symbol)
                 .font(.system(size: size * 0.42, weight: .semibold))
                 .frame(width: size, height: size)
-                .overlay(alignment: .topTrailing) {
-                    if badge > 0 {
-                        Text(badge > 99 ? "99" : "\(badge)")
-                            .font(Theme.mono(8, .bold))
-                            .foregroundStyle(Color.black)
-                            .padding(.horizontal, 3)
-                            .frame(minWidth: 13, minHeight: 12)
-                            .background(RoundedRectangle(cornerRadius: 2).fill(badgeColor))
-                            .offset(x: 5, y: -5)
-                    }
-                }
         }
         .buttonStyle(KeyStyle(kind: kind, height: size, hPadding: 0))
         .help(help)
+    }
+}
+
+/// Tastenkombination wie „⌃⌥⌘U“. Die Symbole ⌃⌥⇧⌘ sitzen in der Mono-Schrift zu eng aufeinander,
+/// deshalb stehen Kürzel in der normalen Systemschrift mit etwas Abstand.
+struct KeyCombo: View {
+    let text: String
+    var size: CGFloat = 10
+    var color: Color = Theme.textDim
+    var weight: Font.Weight = .medium
+
+    static func isCombo(_ text: String) -> Bool {
+        text.contains { "⌃⌥⇧⌘".contains($0) }
+    }
+
+    var body: some View {
+        Text(text)
+            .font(Theme.sans(size, weight))
+            .tracking(size * 0.2)
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .fixedSize()
     }
 }
 
@@ -342,18 +351,26 @@ struct Keycap: View {
     let text: String
     var dim = false
 
+    private var color: Color { dim ? Theme.textFaint : Theme.textDim }
+
     var body: some View {
-        Text(text)
-            .font(Theme.mono(9, .medium))
-            .foregroundStyle(dim ? Theme.textFaint : Theme.textDim)
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
-            .overlay(
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .strokeBorder(Theme.line, lineWidth: 1)
-            )
+        Group {
+            if KeyCombo.isCombo(text) {
+                KeyCombo(text: text, size: 9.5, color: color)
+            } else {
+                Text(text)
+                    .font(Theme.mono(9, .medium))
+                    .foregroundStyle(color)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+        .padding(.horizontal, 5)
+        .padding(.vertical, 2)
+        .overlay(
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .strokeBorder(Theme.line, lineWidth: 1)
+        )
     }
 }
 
@@ -495,8 +512,8 @@ struct TickDial: View {
         let angle: CGFloat = CGFloat(clamped) * 2 * CGFloat.pi - quarter
         var hand = Path()
         hand.move(to: point(center, angle, outer - side * 0.17))
-        hand.addLine(to: point(center, angle, outer + 0.5))
-        context.stroke(hand, with: .color(Theme.text), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+        hand.addLine(to: point(center, angle, outer))
+        context.stroke(hand, with: .color(Theme.text), style: StrokeStyle(lineWidth: 2, lineCap: .butt))
     }
 }
 
@@ -626,9 +643,25 @@ struct ScrollArea<Content: View>: View {
                 }
             } else {
                 content
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .clipped()
             }
         } else {
             ScrollView(axes, showsIndicators: axes == .vertical) { content }
+        }
+    }
+}
+
+extension View {
+    /// Für Modifikatoren, die AppKit brauchen (Drop-Ziel, Kontextmenü): In den Vorschaubildern
+    /// des Builds lassen sie sich nicht zeichnen und entfallen dort.
+    @ViewBuilder
+    func liveOnly<Modified: View>(_ transform: (Self) -> Modified) -> some View {
+        if Theme.snapshotMode {
+            self
+        } else {
+            transform(self)
         }
     }
 }
@@ -726,5 +759,7 @@ struct SegmentKeys<Value: Hashable>: View {
                 }
             }
         }
+        // Die Tasten behalten ihre volle Beschriftung, das Feld daneben gibt nach.
+        .fixedSize()
     }
 }
