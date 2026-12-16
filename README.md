@@ -25,6 +25,17 @@ Es gibt kein Menüleisten-Symbol. Alles läuft über die Notch und die Tastenkü
 
 Deine Einstellungen und die Inbox aus Version 3 bleiben erhalten.
 
+## So sieht es aus
+
+| | |
+|---|---|
+| ![Zugeklappt: Timer, Meldung, Profil-Start](docs/bilder/insel-zugeklappt.jpg) | ![Schließen-Frage mit Auswahl](docs/bilder/insel-frage.jpg) |
+| Zugeklappt: Timer in der Notch, kurze Meldung, Fortschritt eines Profil-Starts | Die Schließen-Frage: abwählen, was offen bleiben soll |
+| ![Systemcheck](docs/bilder/einstellungen-systemcheck.jpg) | ![Inbox-Fenster](docs/bilder/inbox.jpg) |
+| Einstellungen mit Systemcheck | Inbox-Fenster mit Suche und Fach-Filter |
+
+Die Bilder zeichnet der Build selbst (`FokusLauncher --snapshot`), sie zeigen also den echten Stand des Codes.
+
 ## Tastenkürzel
 
 | Kürzel | Was passiert |
@@ -82,5 +93,5 @@ Die Daten liegen in `~/Library/Application Support/FokusLauncher/` (`config.json
 ## Für Entwickler
 
 - Swift 5, SwiftUI und AppKit, keine fremden Abhängigkeiten. Das Designsystem steht in `FokusLauncher/Views/Theme.swift`.
-- Jeder Pull Request wird auf einem Mac von GitHub gebaut (`.github/workflows/ci.yml`): Selbsttest, Build, Xcode-Build und Vorschaubilder der Oberfläche (`FokusLauncher --snapshot <Ordner>`, als Artefakt „Vorschaubilder“).
+- Jeder Pull Request wird auf zwei Macs von GitHub gebaut, Apple-Chip und Intel (`.github/workflows/ci.yml`): Selbsttest, Build, Xcode-Build und Vorschaubilder der Oberfläche (`FokusLauncher --snapshot <Ordner>`, als Artefakt „Vorschaubilder“, nur auf dem Apple-Chip).
 - Ein Release entsteht, sobald sich `VERSION` auf `main` ändert (`.github/workflows/release.yml`).

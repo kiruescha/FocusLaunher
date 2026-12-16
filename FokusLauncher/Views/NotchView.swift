@@ -327,9 +327,12 @@ struct ProfileKey: View {
         default: break
         }
         if p.spotifyAction == .play { parts.append("Musik") }
-        if p.spotifyAction == .pause { parts.append("Musik aus") }
         if p.startPomodoro { parts.append("Timer") }
-        if p.stopPomodoro { parts.append("Timer aus") }
+        // Was das Profil abschaltet, steht kurz zusammen: „Musik/Timer aus“
+        var off: [String] = []
+        if p.spotifyAction == .pause { off.append("Musik") }
+        if p.stopPomodoro { off.append("Timer") }
+        if !off.isEmpty { parts.append(off.joined(separator: "/") + " aus") }
         return parts.isEmpty ? "Leer" : parts.joined(separator: " · ")
     }
 
