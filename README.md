@@ -82,5 +82,5 @@ Die Daten liegen in `~/Library/Application Support/FokusLauncher/` (`config.json
 ## Für Entwickler
 
 - Swift 5, SwiftUI und AppKit, keine fremden Abhängigkeiten. Das Designsystem steht in `FokusLauncher/Views/Theme.swift`.
-- Jeder Push auf einen `claude/…`-Branch wird auf einem Mac von GitHub gebaut (`.github/workflows/ci.yml`): Selbsttest, Build, Xcode-Build und Vorschaubilder der Oberfläche (`FokusLauncher --snapshot <Ordner>`, als Artefakt „Vorschaubilder“).
+- Jeder Pull Request wird auf einem Mac von GitHub gebaut (`.github/workflows/ci.yml`): Selbsttest, Build, Xcode-Build und Vorschaubilder der Oberfläche (`FokusLauncher --snapshot <Ordner>`, als Artefakt „Vorschaubilder“).
 - Ein Release entsteht, sobald sich `VERSION` auf `main` ändert (`.github/workflows/release.yml`).
