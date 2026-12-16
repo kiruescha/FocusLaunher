@@ -217,9 +217,11 @@ struct KeyStyle: ButtonStyle {
     var height: CGFloat? = 28
     var fullWidth = false
     var selected = false
+    var hPadding: CGFloat = 10
 
     func makeBody(configuration: Configuration) -> some View {
-        KeyBody(configuration: configuration, kind: kind, height: height, fullWidth: fullWidth, selected: selected)
+        KeyBody(configuration: configuration, kind: kind, height: height, fullWidth: fullWidth,
+                selected: selected, hPadding: hPadding)
     }
 
     private struct KeyBody: View {
@@ -228,6 +230,7 @@ struct KeyStyle: ButtonStyle {
         let height: CGFloat?
         let fullWidth: Bool
         let selected: Bool
+        let hPadding: CGFloat
         @Environment(\.isEnabled) private var isEnabled
         @State private var hovering = false
 
@@ -254,7 +257,7 @@ struct KeyStyle: ButtonStyle {
                 .font(Theme.mono(10.5, .semibold))
                 .foregroundStyle(foreground)
                 .lineLimit(1)
-                .padding(.horizontal, 10)
+                .padding(.horizontal, hPadding)
                 .frame(maxWidth: fullWidth ? .infinity : nil)
                 .frame(height: height)
                 .background(shape.fill(fill))
@@ -329,7 +332,7 @@ struct IconKey: View {
                     }
                 }
         }
-        .buttonStyle(KeyStyle(kind: kind, height: size))
+        .buttonStyle(KeyStyle(kind: kind, height: size, hPadding: 0))
         .help(help)
     }
 }
@@ -566,6 +569,7 @@ struct PlainField: View {
     let prompt: String
     @Binding var text: String
     var size: CGFloat = 12.5
+    var focus: FocusState<Bool>.Binding? = nil
     var onSubmit: () -> Void = {}
 
     var body: some View {
@@ -576,12 +580,20 @@ struct PlainField: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            TextField("", text: $text, prompt: Text(prompt).foregroundColor(Theme.textFaint))
-                .textFieldStyle(.plain)
-                .font(Theme.sans(size))
-                .foregroundStyle(Theme.text)
-                .onSubmit(onSubmit)
+            if let focus {
+                field.focused(focus)
+            } else {
+                field
+            }
         }
+    }
+
+    private var field: some View {
+        TextField("", text: $text, prompt: Text(prompt).foregroundColor(Theme.textFaint))
+            .textFieldStyle(.plain)
+            .font(Theme.sans(size))
+            .foregroundStyle(Theme.text)
+            .onSubmit(onSubmit)
     }
 }
 

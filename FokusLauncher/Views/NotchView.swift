@@ -609,8 +609,7 @@ struct InboxModule: View {
                         Image(systemName: "plus")
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(Theme.signal)
-                        PlainField(prompt: "Notiz oder Link · #Fach ordnet zu", text: $text, onSubmit: add)
-                            .focused($fieldFocused)
+                        PlainField(prompt: "Notiz oder Link · #Fach ordnet zu", text: $text, focus: $fieldFocused, onSubmit: add)
                         Keycap(text: "⏎", dim: true)
                     }
                 }
@@ -834,8 +833,7 @@ struct QuickNoteView: View {
         Module(number: "N", title: "Schnelle Notiz") {
             VStack(alignment: .leading, spacing: 10) {
                 InsetField {
-                    PlainField(prompt: "Gedanke, Aufgabe oder Link … (#Fach)", text: $text, size: 15, onSubmit: save)
-                        .focused($focused)
+                    PlainField(prompt: "Gedanke, Aufgabe oder Link … (#Fach)", text: $text, size: 15, focus: $focused, onSubmit: save)
                         .onExitCommand { controller.closeQuickNote() }
                 }
 

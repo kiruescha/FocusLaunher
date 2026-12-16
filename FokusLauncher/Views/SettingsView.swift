@@ -678,7 +678,7 @@ struct ProfileEditor: View {
                                     .font(.system(size: 11, weight: .medium))
                                     .frame(width: 14)
                             }
-                            .buttonStyle(KeyStyle(kind: .normal, height: 24, selected: profile.symbol == symbol))
+                            .buttonStyle(KeyStyle(kind: .normal, height: 24, selected: profile.symbol == symbol, hPadding: 6))
                         }
                     }
                 }

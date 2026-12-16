@@ -28,14 +28,14 @@ Die Dateien im Ordner `geheim/` gehören **niemals** ins Repo. Sie sind der Schl
    - Doppelklick auf die App. macOS meldet „kann nicht geöffnet werden“, dann „Fertig“ klicken.
    - **Systemeinstellungen → Datenschutz & Sicherheit** öffnen, ganz nach unten scrollen und bei „FokusLauncher wurde blockiert“ auf **„Dennoch öffnen“** klicken. Dann mit Passwort oder Touch ID bestätigen.
    - Alternative im Terminal: `xattr -dr com.apple.quarantine /Applications/FokusLauncher.app`
-5. Einmal Bedienungshilfen erlauben (⚙︎ → Berechtigungen → „Erlauben …“).
+5. Einmal Bedienungshilfen erlauben (⚙︎ → 01 Systemcheck → „Erlauben“).
 
 Das ist alles. Alle späteren Updates kommen von selbst, ohne Gatekeeper-Meldung.
 
 ## Wie Updates ablaufen
 
-- Die App prüft kurz nach dem Start und danach alle 6 Stunden. Unter ⚙︎ → **Updates** kannst du auch selbst „Jetzt nach Updates suchen“ drücken.
-- Ist „automatisch installieren“ an, aktualisiert sie sich sofort, außer während ein Pomodoro läuft. Ist es aus, zeigt die Notch „Update verfügbar“.
+- Die App prüft kurz nach dem Start und danach alle 6 Stunden. Unter ⚙︎ → **05 System & Updates** kannst du auch selbst „Prüfen“ drücken.
+- Ist „automatisch installieren“ an, aktualisiert sie sich sofort, außer während ein Timer läuft (der Timer läuft nach dem Update mit der richtigen Restzeit weiter). Ist es aus, zeigt die Notch „Update verfügbar“.
 - Die App kontrolliert die SHA-256-Prüfsumme und dass es wirklich der Fokus-Launcher ist. Erst dann ersetzt sie sich.
 - Deine Einstellungen und die Inbox bleiben erhalten.
 - Updates funktionieren nur für die App im **Programme-Ordner**, nicht beim Start aus Xcode.
