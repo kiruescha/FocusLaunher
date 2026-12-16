@@ -2,6 +2,27 @@ import AppKit
 import ApplicationServices
 import ServiceManagement
 import SwiftUI
+import UserNotifications
+
+/// Seiten des Einstellungsfensters
+enum SettingsPage: Hashable {
+    case check, timer, keys, inbox, system
+    case profile(UUID)
+}
+
+/// Ein Punkt im Systemcheck
+struct SystemCheck: Identifiable {
+    enum Fix {
+        case accessibility, notifications, launchAtLogin, keys, updates, profile(UUID), openApplicationsFolder
+    }
+
+    let id: String
+    let title: String
+    let detail: String
+    let status: CheckStatus
+    var fix: Fix? = nil
+    var fixTitle: String = "Beheben"
+}
 
 @MainActor
 final class AppState: ObservableObject {
@@ -25,6 +46,12 @@ final class AppState: ObservableObject {
     @Published var leftoverApps: [String] = []
     /// Hat der Fokus-Launcher die Bedienungshilfen-Berechtigung (für Vollbild/Maximieren)?
     @Published private(set) var accessibilityGranted: Bool = AXIsProcessTrusted()
+    /// Dürfen Mitteilungen gezeigt werden? (nil = noch unbekannt)
+    @Published private(set) var notificationsAllowed: Bool?
+    /// Welche Seite der Einstellungen offen ist
+    @Published var settingsPage: SettingsPage = .check
+    /// Hinweis, wenn die Einstellungsdatei kaputt war
+    @Published private(set) var configWarning: String?
 
     let pomodoro: PomodoroTimer
     let inbox: InboxStore
@@ -37,17 +64,17 @@ final class AppState: ObservableObject {
     private var accessibilityPoll: Task<Void, Never>?
 
     private init() {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        supportFolder = base.appendingPathComponent("FokusLauncher", isDirectory: true)
-        try? FileManager.default.createDirectory(at: supportFolder, withIntermediateDirectories: true)
+        supportFolder = Storage.folder
         configURL = supportFolder.appendingPathComponent("config.json")
 
-        var loaded = AppState.loadConfig(from: configURL)
+        let (loadedConfig, warning) = AppState.loadConfig(from: configURL)
+        var loaded = loadedConfig
         let needsMigration = loaded.configVersion < AppConfig.currentVersion
         loaded.migrate()
         config = loaded
-        pomodoro = PomodoroTimer(settings: loaded.pomodoro)
+        pomodoro = PomodoroTimer(settings: loaded.pomodoro, defaults: Storage.defaults)
         inbox = InboxStore(baseFolder: supportFolder)
+        configWarning = warning
         if needsMigration { save() }
     }
 
@@ -61,19 +88,27 @@ final class AppState: ObservableObject {
         observeSystem()
         refreshAccessibility()
         NotchController.shared.start(state: self)
+        refreshNotificationStatus()
 
-        // Sichtbares Lebenszeichen: Es gibt kein Menüleisten-Symbol mehr, also kurz in der Notch melden.
+        // Sichtbares Lebenszeichen: Es gibt kein Menüleisten-Symbol, also kurz in der Notch melden.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
             MainActor.assumeIsolated {
-                NotchController.shared.showToast("Fokus-Launcher läuft – Maus an die Notch")
+                let state = AppState.shared
+                if let warning = state.configWarning {
+                    NotchController.shared.showToast(warning, status: .warn)
+                } else if let message = state.pomodoro.restoreMessage {
+                    NotchController.shared.showToast(message, status: .ok)
+                } else {
+                    NotchController.shared.showToast("Fokus-Launcher \(Updater.currentVersion) bereit · Maus an die Notch")
+                }
             }
         }
-        // Beim ersten Start von Version 3 die Einstellungen zeigen, damit man sieht, dass die App läuft.
-        let welcomeKey = "didShowWelcomeV3"
+        // Beim ersten Start von Version 4 die Einstellungen (Systemcheck) zeigen.
+        let welcomeKey = "didShowWelcomeV4"
         if !UserDefaults.standard.bool(forKey: welcomeKey) {
             UserDefaults.standard.set(true, forKey: welcomeKey)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-                MainActor.assumeIsolated { AppState.shared.showSettings() }
+                MainActor.assumeIsolated { AppState.shared.showSettings(page: .check) }
             }
         }
     }
@@ -89,12 +124,23 @@ final class AppState: ObservableObject {
                 AppState.shared.appTerminated(pid: pid)
             }
         })
-        // Berechtigung neu prüfen, wenn der Nutzer aus den Systemeinstellungen zurückkommt
+        // Berechtigungen neu prüfen, wenn der Nutzer aus den Systemeinstellungen zurückkommt
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { _ in
             MainActor.assumeIsolated {
                 AppState.shared.refreshAccessibility()
+                AppState.shared.refreshNotificationStatus()
+            }
+        })
+        // Nach dem Aufwachen: Bildschirm und Tastenkürzel neu einrichten (macOS verliert sie manchmal)
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                Log.write("Aufgewacht: Insel und Tastenkürzel neu eingerichtet")
+                NotchController.shared.updateFrame()
+                AppState.shared.registerHotKeys()
             }
         })
     }
@@ -162,10 +208,19 @@ final class AppState: ObservableObject {
         runningProfileID = id
         status = "Starte \(profile.name) …"
         let forceQuit = config.forceQuitStuckApps
+        let steps = ProfileRunner.steps
+        let notch = NotchController.shared
+        notch.setRunStatus(.init(profileName: profile.name, step: 0, total: steps.count, label: steps[0]))
         Task { @MainActor in
             let result = await runner.run(profile, pomodoro: pomodoro, inbox: inbox,
                                           forceQuitStuck: forceQuit,
-                                          confirm: { names in await NotchController.shared.askToQuit(names) })
+                                          confirm: { names in await NotchController.shared.askToQuit(names) },
+                                          progress: { step in
+                                              let i = min(max(0, step), steps.count - 1)
+                                              NotchController.shared.setRunStatus(
+                                                  .init(profileName: profile.name, step: i, total: steps.count, label: steps[i]))
+                                          })
+            notch.setRunStatus(nil)
             runningProfileID = nil
             activeProfileID = id
             leftoverRefs = result.leftovers
@@ -180,7 +235,8 @@ final class AppState: ObservableObject {
             status = problems.isEmpty
                 ? "\(profile.name) ist aktiv ✓"
                 : "\(profile.name) gestartet, aber:\n• " + problems.joined(separator: "\n• ")
-            NotchController.shared.showToast(problems.first ?? "\(profile.name) aktiv ✓")
+            NotchController.shared.showToast(problems.first ?? "\(profile.name) aktiv",
+                                             status: problems.isEmpty ? .ok : .warn)
         }
     }
 
@@ -235,9 +291,10 @@ final class AppState: ObservableObject {
         }
     }
 
-    func showSettings() {
+    func showSettings(page: SettingsPage? = nil) {
+        if let page { settingsPage = page }
         WindowManager.shared.show(id: "settings", title: "Fokus-Launcher – Einstellungen",
-                                  size: NSSize(width: 820, height: 640)) {
+                                  size: NSSize(width: 860, height: 640)) {
             SettingsView()
                 .environmentObject(self)
         }
@@ -246,11 +303,30 @@ final class AppState: ObservableObject {
     // MARK: Tastenkürzel
 
     private func hotKeysChanged(from old: AppConfig) -> Bool {
-        old.profiles.map { [$0.id.uuidString, $0.hotKey.display, "\($0.hotKey.enabled)"] }
-            != config.profiles.map { [$0.id.uuidString, $0.hotKey.display, "\($0.hotKey.enabled)"] }
+        old.profiles.map(\.id) != config.profiles.map(\.id)
+            || old.profiles.map(\.hotKey) != config.profiles.map(\.hotKey)
             || old.pomodoroHotKey != config.pomodoroHotKey
             || old.inboxHotKey != config.inboxHotKey
             || old.quickNoteHotKey != config.quickNoteHotKey
+    }
+
+    /// Notch-Panel auf-/zuklappen: immer ⌃⌥⌘F (Rückfall, falls die Maus die Notch nicht trifft)
+    static let panelHotKey = HotKeySpec(enabled: true, key: "F")
+
+    /// Alle eigenen Kürzel mit Namen (für Doppelt-Prüfung und Anzeige).
+    var allHotKeys: [(name: String, spec: HotKeySpec)] {
+        var list: [(name: String, spec: HotKeySpec)] = config.profiles.map { (name: $0.name, spec: $0.hotKey) }
+        list.append((name: "Pomodoro", spec: config.pomodoroHotKey))
+        list.append((name: "Inbox", spec: config.inboxHotKey))
+        list.append((name: "Schnelle Notiz", spec: config.quickNoteHotKey))
+        list.append((name: "Notch-Panel", spec: AppState.panelHotKey))
+        return list.filter { $0.spec.enabled }
+    }
+
+    /// Name eines anderen eigenen Kürzels mit derselben Kombination (oder nil).
+    func duplicateName(for spec: HotKeySpec, excluding name: String) -> String? {
+        guard spec.enabled else { return nil }
+        return allHotKeys.first { $0.name != name && $0.spec.sameCombination(as: spec) }?.name
     }
 
     func registerHotKeys() {
@@ -269,7 +345,7 @@ final class AppState: ObservableObject {
             problems.append("Pomodoro (\(config.pomodoroHotKey.display))")
         }
         // Notch-Panel auf-/zuklappen: ⌃⌥⌘F (fest, als Rückfall, falls man die Notch mit der Maus nicht trifft)
-        if !manager.register(HotKeySpec(enabled: true, key: "F"), action: { NotchController.shared.togglePanel() }) {
+        if !manager.register(AppState.panelHotKey, action: { NotchController.shared.togglePanel() }) {
             problems.append("Notch-Panel (⌃⌥⌘F)")
         }
         if config.inboxHotKey.enabled,
@@ -300,16 +376,17 @@ final class AppState: ObservableObject {
 
     // MARK: Speichern / Laden
 
-    private static func loadConfig(from url: URL) -> AppConfig {
-        guard let data = try? Data(contentsOf: url) else { return .defaults }
+    private static func loadConfig(from url: URL) -> (AppConfig, String?) {
+        guard let data = try? Data(contentsOf: url) else { return (.defaults, nil) }
         do {
-            return try JSONDecoder().decode(AppConfig.self, from: data)
+            return (try JSONDecoder().decode(AppConfig.self, from: data), nil)
         } catch {
             // Kaputte Datei sichern statt überschreiben
-            let backup = url.deletingLastPathComponent().appendingPathComponent("config-defekt.json")
-            try? FileManager.default.removeItem(at: backup)
+            let stamp = Int(Date().timeIntervalSince1970)
+            let backup = url.deletingLastPathComponent().appendingPathComponent("config-defekt-\(stamp).json")
             try? FileManager.default.moveItem(at: url, to: backup)
-            return .defaults
+            Log.write("Einstellungen nicht lesbar, gesichert als \(backup.lastPathComponent): \(error)")
+            return (.defaults, "Einstellungen waren beschädigt · Standard geladen, Kopie gesichert")
         }
     }
 
@@ -341,5 +418,112 @@ final class AppState: ObservableObject {
         guard !subject.isEmpty,
               !config.subjects.contains(where: { $0.caseInsensitiveCompare(subject) == .orderedSame }) else { return }
         config.subjects.append(subject)
+    }
+
+    // MARK: Systemcheck
+
+    func refreshNotificationStatus() {
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let allowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+            Task { @MainActor in
+                if AppState.shared.notificationsAllowed != allowed { AppState.shared.notificationsAllowed = allowed }
+            }
+        }
+    }
+
+    /// Nur für die Vorschaubilder im Build
+    var previewChecks: [SystemCheck]?
+
+    /// Alle Prüfpunkte des Systemchecks.
+    var systemChecks: [SystemCheck] {
+        if let previewChecks { return previewChecks }
+        var list: [SystemCheck] = []
+        let notch = NotchController.shared
+        list.append(notch.hasNotch
+            ? SystemCheck(id: "notch", title: "Notch", detail: "Erkannt auf \(notch.screenName)", status: .ok)
+            : SystemCheck(id: "notch", title: "Notch",
+                          detail: "Keine Notch gefunden · die Insel sitzt oben in der Mitte der Menüleiste", status: .warn))
+
+        list.append(accessibilityGranted
+            ? SystemCheck(id: "ax", title: "Bedienungshilfen", detail: "Erlaubt · Vollbild und Maximieren funktionieren", status: .ok)
+            : SystemCheck(id: "ax", title: "Bedienungshilfen",
+                          detail: "Fehlt · ohne dieses Recht öffnen Apps nicht im Vollbild", status: .error,
+                          fix: .accessibility, fixTitle: "Erlauben"))
+
+        if hotKeyProblems.isEmpty {
+            list.append(SystemCheck(id: "keys", title: "Tastenkürzel", detail: "\(allHotKeys.count) aktiv, keine Konflikte", status: .ok))
+        } else {
+            list.append(SystemCheck(id: "keys", title: "Tastenkürzel",
+                                    detail: "Belegt: " + hotKeyProblems.joined(separator: ", "), status: .warn,
+                                    fix: .keys, fixTitle: "Ändern"))
+        }
+
+        // Apps, die Profile öffnen sollen
+        for profile in config.profiles {
+            let missing = profile.appsToOpen.map(\.name).filter { !$0.isBlank && AppLocator.find($0) == nil }
+            if !missing.isEmpty {
+                list.append(SystemCheck(id: "apps-\(profile.id)", title: "Profil \(profile.name)",
+                                        detail: "Nicht gefunden: " + missing.joined(separator: ", "), status: .warn,
+                                        fix: .profile(profile.id), fixTitle: "Profil öffnen"))
+            }
+        }
+
+        switch notificationsAllowed {
+        case .some(true):
+            list.append(SystemCheck(id: "notify", title: "Mitteilungen", detail: "Erlaubt · Hinweis am Ende jeder Phase", status: .ok))
+        case .some(false):
+            list.append(SystemCheck(id: "notify", title: "Mitteilungen",
+                                    detail: "Aus · du bekommst am Phasenende nur den Ton", status: .warn,
+                                    fix: .notifications, fixTitle: "Einstellungen"))
+        case .none:
+            break
+        }
+
+        if Updater.canInstall {
+            list.append(launchAtLogin
+                ? SystemCheck(id: "login", title: "Autostart", detail: "Startet beim Anmelden", status: .ok)
+                : SystemCheck(id: "login", title: "Autostart", detail: "Aus · nach einem Neustart musst du die App selbst öffnen",
+                              status: .warn, fix: .launchAtLogin, fixTitle: "Einschalten"))
+        } else {
+            list.append(SystemCheck(id: "folder", title: "Programme-Ordner",
+                                    detail: "Die App läuft nicht aus „Programme“ · Autostart und Updates sind aus",
+                                    status: .warn, fix: .openApplicationsFolder, fixTitle: "Ordner zeigen"))
+        }
+
+        switch Updater.shared.phase {
+        case .failed(let text):
+            list.append(SystemCheck(id: "update", title: "Updates", detail: text, status: .warn, fix: .updates, fixTitle: "Erneut prüfen"))
+        case .available(let v):
+            list.append(SystemCheck(id: "update", title: "Updates", detail: "Version \(v) verfügbar", status: .warn,
+                                    fix: .updates, fixTitle: "Installieren"))
+        default:
+            list.append(SystemCheck(id: "update", title: "Updates", detail: "Version \(Updater.currentVersion) · aktuell", status: .ok))
+        }
+        return list
+    }
+
+    /// Zahl der Hinweise (gelb/rot) für das Typenschild der Insel.
+    var checkIssues: [SystemCheck] { systemChecks.filter { $0.status != .ok } }
+
+    func perform(_ fix: SystemCheck.Fix) {
+        switch fix {
+        case .accessibility:
+            requestAccessibility()
+        case .notifications:
+            Notifier.requestPermission()
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.notifications") {
+                NSWorkspace.shared.open(url)
+            }
+        case .launchAtLogin:
+            launchAtLogin = true
+        case .keys:
+            showSettings(page: .keys)
+        case .updates:
+            if case .available = Updater.shared.phase { Updater.shared.install() } else { Updater.shared.check(userInitiated: true) }
+        case .profile(let id):
+            showSettings(page: .profile(id))
+        case .openApplicationsFolder:
+            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+        }
     }
 }

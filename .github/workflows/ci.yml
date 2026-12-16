@@ -1,0 +1,63 @@
+# Prüft jeden Stand auf einem Mac von GitHub, bevor er ausgeliefert wird:
+# Selbsttest der Rechenlogik, Build mit build.sh, Build des Xcode-Projekts und Vorschaubilder der Oberfläche.
+name: CI
+
+on:
+  push:
+    branches: ['claude/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Selbsttest der Rechenlogik
+        run: ./build.sh test
+
+      - name: App bauen (build.sh)
+        run: |
+          ./build.sh
+          codesign --verify --verbose build/FokusLauncher.app
+
+      - name: Vorschaubilder der Oberfläche zeichnen
+        run: |
+          mkdir -p build/vorschau build/vorschau-daten
+          FOKUS_DATA_DIR="$PWD/build/vorschau-daten" \
+            build/FokusLauncher.app/Contents/MacOS/FokusLauncher --snapshot "$PWD/build/vorschau"
+          ls -la build/vorschau
+
+      - name: Vorschaubilder aufheben
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vorschaubilder
+          path: build/vorschau
+          if-no-files-found: warn
+
+      - name: Vorschaubilder ins Protokoll schreiben
+        if: always()
+        run: |
+          shopt -s nullglob
+          for f in build/vorschau/*.png; do
+            sips -s format jpeg -s formatOptions 72 "$f" --out "${f%.png}.jpg" >/dev/null
+            echo "@@BILD ${f##*/}"
+            base64 -i "${f%.png}.jpg" | fold -w 160
+            echo "@@ENDE"
+          done
+
+      - name: Xcode-Projekt bauen
+        run: |
+          set -o pipefail
+          xcodebuild -project FokusLauncher.xcodeproj -target FokusLauncher -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build/xcode" build | tail -n 40

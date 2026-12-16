@@ -105,14 +105,22 @@ final class ProfileRunner {
 
     // MARK: Profil ausführen
 
-    /// - Parameter confirm: Ja/Nein-Frage vor dem Schließen (bekommt die App-Namen, liefert true = Ja).
+    /// Schritte, die in der Insel angezeigt werden.
+    static let steps = ["Vorbereiten", "Nachfragen", "Schließen", "Öffnen", "Anordnen", "Abschluss"]
+
+    static let finderWindowsLabel = "Finder-Fenster"
+
+    /// - Parameter confirm: Frage vor dem Schließen (bekommt die App-Namen, liefert die gewählten zurück; leer = nichts).
+    /// - Parameter progress: meldet den aktuellen Schritt (Index in `steps`).
     func run(_ profile: FocusProfile,
              pomodoro: PomodoroTimer,
              inbox: InboxStore,
              forceQuitStuck: Bool,
-             confirm: ([String]) async -> Bool) async -> RunResult {
+             confirm: ([String]) async -> [String],
+             progress: (Int) -> Void = { _ in }) async -> RunResult {
         var result = RunResult()
         Log.write("──────── Profil „\(profile.name)“ startet")
+        progress(0)
 
         // (a) Vorbereiten
         if profile.spotifyAction == .pause {
@@ -139,23 +147,31 @@ final class ProfileRunner {
 
         // (c) + (d) + (e) Nachfragen und schließen
         if !candidates.isEmpty || closeFinder {
-            var approved = true
+            var names = candidateNames
+            if closeFinder { names.append(ProfileRunner.finderWindowsLabel) }
+            var chosen = Set(names)
             if profile.confirmBeforeQuit {
-                var names = candidateNames
-                if closeFinder { names.append("Finder-Fenster") }
-                approved = await confirm(names)
-                Log.write("Nachfrage beantwortet: \(approved ? "Ja" : "Nein")")
+                progress(1)
+                let answer = await confirm(names)
+                chosen = Set(answer)
+                let skipped = names.filter { !chosen.contains($0) }
+                Log.write("Nachfrage beantwortet: "
+                          + (answer.isEmpty ? "nichts schließen"
+                             : "\(answer.count) schließen" + (skipped.isEmpty ? "" : ", behalten: " + skipped.joined(separator: ", "))))
             }
-            if approved {
-                if !candidates.isEmpty {
-                    let leftovers = await quit(candidates, forceQuitStuck: forceQuitStuck)
+            let quitApps = candidates.filter { chosen.contains(ProfileRunner.displayName($0)) }
+            let doFinder = closeFinder && chosen.contains(ProfileRunner.finderWindowsLabel)
+            if !quitApps.isEmpty || doFinder {
+                progress(2)
+                if !quitApps.isEmpty {
+                    let leftovers = await quit(quitApps, forceQuitStuck: forceQuitStuck)
                     result.leftovers = leftovers
                     if !leftovers.isEmpty {
                         result.problems.append("Nicht beendet: "
                             + leftovers.map { ProfileRunner.displayName($0) }.joined(separator: ", "))
                     }
                 }
-                if closeFinder {
+                if doFinder {
                     if let error = Script.run(#"tell application "Finder" to close every window"#) {
                         Log.write("Finder-Fenster schließen: FEHLER \(error)")
                         result.problems.append("Finder-Fenster: \(error)")
@@ -167,6 +183,7 @@ final class ProfileRunner {
         }
 
         // (f) Apps öffnen
+        progress(3)
         var arrangeTargets: [WindowArranger.Target] = []
         var backgroundApps: [NSRunningApplication] = []
         for launch in profile.appsToOpen where !launch.name.isBlank {
@@ -253,6 +270,7 @@ final class ProfileRunner {
         }
 
         // Fenster anordnen (Vollbild / maximiert) – erst jetzt, damit Dateien/Links nichts mehr verschieben
+        progress(4)
         let arrangeProblems = await WindowArranger.arrange(arrangeTargets)
         result.problems.append(contentsOf: arrangeProblems)
 
@@ -267,6 +285,7 @@ final class ProfileRunner {
             await bringToFront(front)
         }
 
+        progress(5)
         // (i) Kurzbefehl (z.B. Fokus "Nicht stören" einschalten)
         if !profile.shortcutName.isBlank {
             let process = Process()

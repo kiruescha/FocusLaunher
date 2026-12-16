@@ -150,17 +150,40 @@ enum Panels {
     }
 }
 
+// MARK: - Speicherort
+
+/// Wo Einstellungen, Inbox und Protokoll liegen: ~/Library/Application Support/FokusLauncher.
+/// Für Tests und Vorschaubilder lässt sich der Ort mit der Umgebungsvariable FOKUS_DATA_DIR umlenken.
+enum Storage {
+    static let overrideFolder: URL? = {
+        guard let path = ProcessInfo.processInfo.environment["FOKUS_DATA_DIR"], !path.isEmpty else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }()
+
+    static let folder: URL = {
+        let folder: URL
+        if let overrideFolder {
+            folder = overrideFolder
+        } else {
+            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            folder = base.appendingPathComponent("FokusLauncher", isDirectory: true)
+        }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }()
+
+    static var defaults: UserDefaults {
+        if overrideFolder != nil, let suite = UserDefaults(suiteName: "local.fokuslauncher.preview") { return suite }
+        return .standard
+    }
+}
+
 // MARK: - Protokoll
 
 /// Einfaches Protokoll (nur anhängen) unter ~/Library/Application Support/FokusLauncher/log.txt.
 /// Hilft bei der Fehlersuche ("Warum wurde App X nicht geschlossen?"). Bleibt unter ~200 KB.
 enum Log {
-    static let fileURL: URL = {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let folder = base.appendingPathComponent("FokusLauncher", isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder.appendingPathComponent("log.txt")
-    }()
+    static let fileURL: URL = Storage.folder.appendingPathComponent("log.txt")
 
     private static let maxBytes = 200_000
     private static let queue = DispatchQueue(label: "FokusLauncher.Log")

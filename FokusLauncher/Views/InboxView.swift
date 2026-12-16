@@ -1,6 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// Das Inbox-Fenster: alle Einträge mit Suche und Fach-Filter, im Bedienfeld-Design.
 struct InboxView: View {
     enum Filter: Hashable {
         case all
@@ -11,8 +12,9 @@ struct InboxView: View {
     @EnvironmentObject private var state: AppState
     @EnvironmentObject private var inbox: InboxStore
     @State private var newText = ""
+    @State private var search = ""
     @State private var isTargeted = false
-    @State private var showDone = true
+    @State private var showDone = false
     @State private var filter: Filter = .all
 
     /// Fächer aus den Einstellungen plus alle, die in Einträgen vorkommen.
@@ -25,7 +27,7 @@ struct InboxView: View {
     }
 
     private var visibleItems: [InboxItem] {
-        inbox.items.filter { item in
+        inbox.matching(search).filter { item in
             if !showDone && item.done { return false }
             switch filter {
             case .all: return true
@@ -35,107 +37,150 @@ struct InboxView: View {
         }
     }
 
+    private var doneCount: Int { inbox.items.filter(\.done).count }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                TextField("Notiz oder Link eingeben und ⏎ drücken (#Fach ordnet zu) …", text: $newText)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit(add)
-                Button {
-                    inbox.pasteFromClipboard()
-                } label: {
-                    Image(systemName: "doc.on.clipboard")
+            // Eingabe
+            HStack(spacing: 8) {
+                InsetField {
+                    HStack(spacing: 8) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Theme.signal)
+                        PlainField(prompt: "Notiz oder Link · #Fach ordnet zu", text: $newText, size: 13, onSubmit: add)
+                        Keycap(text: "⏎", dim: true)
+                    }
                 }
-                .help("Aus der Zwischenablage einfügen")
+                IconKey(symbol: "doc.on.clipboard", size: 30, help: "Aus der Zwischenablage einfügen") {
+                    inbox.pasteFromClipboard()
+                }
             }
-            .padding([.horizontal, .top], 12)
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
             .padding(.bottom, 8)
 
+            // Filter
             filterBar
                 .padding(.horizontal, 12)
-                .padding(.bottom, 8)
+                .padding(.bottom, 10)
+            Hairline()
 
+            // Liste
             ZStack {
                 if visibleItems.isEmpty {
                     VStack(spacing: 10) {
-                        Image(systemName: "tray.and.arrow.down")
-                            .font(.system(size: 40))
-                            .foregroundStyle(.secondary)
+                        ZStack {
+                            CornerMarks(length: 12).stroke(Theme.line, lineWidth: 1.5)
+                            Image(systemName: "arrow.down.to.line")
+                                .font(.system(size: 20, weight: .medium))
+                                .foregroundStyle(Theme.textFaint)
+                        }
+                        .frame(width: 84, height: 64)
+                        Engraved(emptyTitle, size: 9.5, color: Theme.textDim)
                         Text(emptyText)
-                            .foregroundStyle(.secondary)
+                            .font(Theme.sans(12))
+                            .foregroundStyle(Theme.textFaint)
                             .multilineTextAlignment(.center)
                     }
-                    .padding()
+                    .padding(24)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    List {
-                        ForEach(visibleItems) { item in
-                            InboxRow(item: item, subjects: subjects)
+                    ScrollArea {
+                        LazyVStack(spacing: 0) {
+                            ForEach(visibleItems) { item in
+                                InboxRow(item: item, subjects: subjects)
+                                Hairline()
+                            }
                         }
+                        .padding(.horizontal, 12)
                     }
-                    .listStyle(.inset)
                 }
 
                 if isTargeted {
-                    RoundedRectangle(cornerRadius: 12)
-                        .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8]))
-                        .background(Color.accentColor.opacity(0.08))
-                        .padding(8)
-                        .allowsHitTesting(false)
+                    ZStack {
+                        Theme.body.opacity(0.9)
+                        CornerMarks(length: 16).stroke(Theme.signal, lineWidth: 2).padding(14)
+                        Engraved("Loslassen → Inbox", size: 12, color: Theme.text, weight: .bold)
+                    }
+                    .allowsHitTesting(false)
                 }
             }
             .onDrop(of: [.fileURL, .url, .plainText, .utf8PlainText], isTargeted: $isTargeted) { providers in
                 inbox.handleDrop(providers)
             }
 
-            Divider()
-            HStack {
-                Toggle("Erledigte zeigen", isOn: $showDone)
-                Toggle("Immer im Vordergrund", isOn: $state.config.inboxFloating)
-                Spacer()
-                Menu {
-                    Button("Erledigte löschen") { inbox.removeDone() }
-                    Button("Dateien-Ordner im Finder zeigen") { inbox.revealFolder() }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
+            // Fußzeile
+            Hairline()
+            HStack(spacing: 8) {
+                SelectorKey(title: "ERLEDIGTE \(doneCount)", selected: showDone, height: 22) { showDone.toggle() }
+                SelectorKey(title: "IM VORDERGRUND", selected: state.config.inboxFloating, height: 22) {
+                    state.config.inboxFloating.toggle()
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
+                Spacer()
+                if doneCount > 0 {
+                    Button("ERLEDIGTE LÖSCHEN") { inbox.removeDone() }
+                        .buttonStyle(KeyStyle(kind: .quiet, height: 22))
+                }
+                IconKey(symbol: "folder", size: 22, kind: .quiet, help: "Dateien-Ordner im Finder zeigen") {
+                    inbox.revealFolder()
+                }
             }
-            .toggleStyle(.checkbox)
-            .font(.caption)
-            .padding(10)
+            .padding(.horizontal, 12)
+            .frame(height: 38)
         }
-        .frame(minWidth: 380, minHeight: 400)
+        .background(Theme.body)
+        .foregroundStyle(Theme.text)
+        .environment(\.colorScheme, .dark)
+        .tint(Theme.signal)
+        .frame(minWidth: 400, minHeight: 420)
+    }
+
+    private var emptyTitle: String {
+        if !search.isBlank { return "Nichts gefunden" }
+        switch filter {
+        case .all: return "Inbox leer"
+        case .readLater: return "Nichts für später"
+        case .subject(let s): return "Nichts in \(s)"
+        }
     }
 
     private var emptyText: String {
+        if !search.isBlank { return "Kein Eintrag passt zu „\(search)“." }
         switch filter {
         case .all: return "Zieh Dateien, PDFs, Links oder Text hier rein."
-        case .readLater: return "Noch nichts für später.\nMarkiere Einträge mit dem Lesezeichen – sie öffnen sich dann beim Uni-Start."
-        case .subject(let s): return "Noch nichts in „\(s)“."
+        case .readLater: return "Markiere Einträge mit dem Lesezeichen.\nSie öffnen sich dann beim Uni-Start."
+        case .subject: return "Schreib #Fach in eine Notiz, um sie zuzuordnen."
         }
     }
 
     private var filterBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                FilterChip(title: "Alle", symbol: "tray.full", count: inbox.openCount, isSelected: filter == .all) {
-                    filter = .all
-                }
-                FilterChip(title: "Später lesen", symbol: "bookmark.fill", count: inbox.readLaterItems.count,
-                           isSelected: filter == .readLater) {
-                    filter = .readLater
-                }
-                ForEach(subjects, id: \.self) { subject in
-                    FilterChip(title: subject, symbol: nil,
-                               count: inbox.items.filter { !$0.done && $0.subject?.lowercased() == subject.lowercased() }.count,
-                               color: SubjectBadge.color(for: subject),
-                               isSelected: filter == .subject(subject)) {
-                        filter = .subject(subject)
+        HStack(spacing: 6) {
+            ScrollArea(axes: .horizontal) {
+                HStack(spacing: 5) {
+                    SelectorKey(title: "ALLE \(inbox.openCount)", selected: filter == .all, height: 22) { filter = .all }
+                    SelectorKey(title: "SPÄTER \(inbox.readLaterItems.count)", selected: filter == .readLater, height: 22) {
+                        filter = .readLater
                     }
+                    ForEach(subjects, id: \.self) { subject in
+                        let count = inbox.items.filter { !$0.done && $0.subject?.lowercased() == subject.lowercased() }.count
+                        SelectorKey(title: "#\(subject.uppercased()) \(count)", selected: filter == .subject(subject), height: 22) {
+                            filter = .subject(subject)
+                        }
+                    }
+                    Spacer(minLength: 0)
                 }
             }
+            .frame(height: 24)
+            InsetField {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Theme.textFaint)
+                    PlainField(prompt: "Suchen", text: $search, size: 12)
+                }
+            }
+            .frame(width: 130)
         }
     }
 
@@ -151,112 +196,78 @@ struct InboxView: View {
     }
 }
 
-struct FilterChip: View {
-    let title: String
-    let symbol: String?
-    var count: Int = 0
-    var color: Color = .accentColor
-    let isSelected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                if let symbol {
-                    Image(systemName: symbol).font(.caption2)
-                }
-                Text(title).font(.caption.weight(.medium))
-                if count > 0 {
-                    Text("\(count)")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
-                }
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .foregroundStyle(isSelected ? Color.white : Color.primary)
-            .background(Capsule().fill(isSelected ? color : Color.primary.opacity(0.07)))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-/// Farbiges Fach-Etikett (gleiches Fach → immer gleiche Farbe).
-struct SubjectBadge: View {
-    let subject: String
-
-    static let palette: [Color] = [.blue, .purple, .pink, .orange, .teal, .green, .indigo, .mint, .cyan, .red]
-
-    static func color(for subject: String) -> Color {
-        let sum = subject.lowercased().unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
-        return palette[sum % palette.count]
-    }
-
-    var body: some View {
-        let color = Self.color(for: subject)
-        Text(subject)
-            .font(.system(size: 10, weight: .semibold, design: .rounded))
-            .lineLimit(1)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .foregroundStyle(color)
-            .background(Capsule().fill(color.opacity(0.2)))
-    }
-}
-
 struct InboxRow: View {
     @EnvironmentObject private var inbox: InboxStore
     let item: InboxItem
     var subjects: [String] = []
+    @State private var hovering = false
+
+    private static let dateFormat: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "de_DE")
+        f.dateFormat = "dd.MM. HH:mm"
+        return f
+    }()
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Button {
                 inbox.toggleDone(item)
             } label: {
-                Image(systemName: item.done ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(item.done ? Color.green : Color.secondary)
+                SquareCheck(checked: item.done)
             }
             .buttonStyle(.plain)
+            .padding(.top, 2)
             .help(item.done ? "Wieder als offen markieren" : "Abhaken")
 
             Image(systemName: item.symbol)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.textDim)
                 .frame(width: 16)
+                .padding(.top, 2)
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(item.title)
-                        .lineLimit(2)
-                        .strikethrough(item.done)
-                    if let subject = item.subject {
-                        SubjectBadge(subject: subject)
-                    }
-                }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.title)
+                    .font(Theme.sans(13))
+                    .foregroundStyle(item.done ? Theme.textFaint : Theme.text)
+                    .strikethrough(item.done, color: Theme.textFaint)
+                    .lineLimit(2)
                 if item.kind == .note, item.content != item.title {
                     Text(item.content)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(Theme.sans(11.5))
+                        .foregroundStyle(Theme.textDim)
                         .lineLimit(3)
                 }
-                Text(item.created.formatted(date: .abbreviated, time: .shortened))
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                HStack(spacing: 6) {
+                    Engraved(Self.dateFormat.string(from: item.created), size: 7.5, color: Theme.textFaint)
+                    if let subject = item.subject {
+                        SubjectTag(subject: subject)
+                    }
+                }
             }
-            Spacer()
+            Spacer(minLength: 6)
 
+            if hovering {
+                IconKey(symbol: item.kind == .note ? "doc.on.doc" : "arrow.up.right", size: 22, kind: .quiet,
+                        help: item.kind == .note ? "Kopieren" : "Öffnen") {
+                    inbox.open(item)
+                }
+            }
             Button {
                 inbox.toggleReadLater(item)
             } label: {
                 Image(systemName: item.readLater ? "bookmark.fill" : "bookmark")
-                    .foregroundStyle(item.readLater ? Color.orange : Color.secondary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(item.readLater ? Theme.signal : Theme.textFaint)
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("Später lesen – öffnet sich automatisch beim Uni-Start")
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 9)
         .contentShape(Rectangle())
+        .onHover { hovering = $0 }
         .onTapGesture(count: 2) { inbox.open(item) }
         .contextMenu {
             Button(item.kind == .note ? "Kopieren" : "Öffnen") { inbox.open(item) }

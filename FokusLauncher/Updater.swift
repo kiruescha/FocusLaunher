@@ -91,11 +91,11 @@ final class Updater: ObservableObject {
                     if AppState.shared.config.autoUpdate, Self.canInstall, !AppState.shared.pomodoro.isRunning {
                         install()
                     } else {
-                        NotchController.shared.showToast("Update \(release.version) verfügbar – ⚙︎ → Updates")
+                        NotchController.shared.showToast("Update \(release.version) verfügbar · ⚙︎ → System", status: .warn)
                     }
                 } else {
                     phase = .upToDate
-                    if userInitiated { NotchController.shared.showToast("Fokus-Launcher ist aktuell ✓") }
+                    if userInitiated { NotchController.shared.showToast("Fokus-Launcher ist aktuell") }
                 }
             } catch {
                 let text = (error as? UpdateError)?.text ?? error.localizedDescription
@@ -122,7 +122,7 @@ final class Updater: ObservableObject {
                 let text = (error as? UpdateError)?.text ?? error.localizedDescription
                 phase = .failed(text)
                 Log.write("Update fehlgeschlagen: \(text)")
-                NotchController.shared.showToast("Update fehlgeschlagen")
+                NotchController.shared.showToast("Update fehlgeschlagen · Details im Systemcheck", status: .error)
             }
         }
     }
@@ -209,14 +209,7 @@ final class Updater: ObservableObject {
 
     /// "3.10.0" > "3.9.2"
     static func isNewer(_ a: String, than b: String) -> Bool {
-        let pa = a.split(separator: ".").map { Int($0) ?? 0 }
-        let pb = b.split(separator: ".").map { Int($0) ?? 0 }
-        for i in 0..<max(pa.count, pb.count) {
-            let x = i < pa.count ? pa[i] : 0
-            let y = i < pb.count ? pb[i] : 0
-            if x != y { return x > y }
-        }
-        return false
+        VersionCompare.isNewer(a, than: b)
     }
 
     private static func run(_ tool: String, _ args: [String]) throws {

@@ -14,16 +14,30 @@ import SwiftUI
 final class NotchController: ObservableObject {
     static let shared = NotchController()
 
-    /// Die Feder-Animation für alles, was die Insel wachsen oder schrumpfen lässt.
-    static let spring = Animation.spring(response: 0.45, dampingFraction: 0.75)
+    /// Die Feder-Animation für alles, was die Insel wachsen oder schrumpfen lässt (fest, ohne Nachwippen).
+    static var spring: Animation { Theme.spring }
 
-    static let panelWidth: CGFloat = 560
-    static let expandedWidth: CGFloat = 500
-    static let earWidth: CGFloat = 78
+    static let panelWidth: CGFloat = 580
+    static let expandedWidth: CGFloat = 520
+    static let earWidth: CGFloat = 84
 
     struct QuitQuestion: Identifiable, Equatable {
         let id = UUID()
         let names: [String]
+        let deadline: Date
+    }
+
+    struct Toast: Equatable {
+        let text: String
+        let status: CheckStatus
+    }
+
+    /// Fortschritt eines laufenden Profil-Starts (für die Anzeige in der Insel).
+    struct RunStatus: Equatable {
+        let profileName: String
+        var step: Int
+        let total: Int
+        var label: String
     }
 
     @Published private(set) var isExpanded = false
@@ -34,9 +48,12 @@ final class NotchController: ObservableObject {
         }
     }
     @Published private(set) var notchSize = CGSize(width: 200, height: 32)
-    @Published private(set) var panelSize = CGSize(width: 560, height: 600)
+    @Published private(set) var panelSize = CGSize(width: 580, height: 752)
     @Published private(set) var question: QuitQuestion?
-    @Published private(set) var toast: String?
+    /// In der Frage angehakte Apps (abgewählte bleiben offen)
+    @Published var questionSelection: Set<String> = []
+    @Published private(set) var toast: Toast?
+    @Published private(set) var runStatus: RunStatus?
     @Published private(set) var isQuickNoteActive = false
     /// Ein Textfeld in der Insel wird gerade bearbeitet → nicht automatisch zuklappen.
     var isEditingText = false
@@ -47,12 +64,14 @@ final class NotchController: ObservableObject {
     private var panel: NotchPanel?
     private weak var state: AppState?
     private var isHovering = false
+    /// Wie viele Abfragen hintereinander die Maus schon an der Notch ist (gegen versehentliches Aufklappen)
+    private var insideTicks = 0
     /// Rahmen der Insel in View-Koordinaten (Ursprung oben links im Panel).
     private var islandFrame: CGRect = .zero
     private var collapseTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var questionTimeout: Task<Void, Never>?
-    private var questionContinuation: CheckedContinuation<Bool, Never>?
+    private var questionContinuation: CheckedContinuation<[String], Never>?
     private var quickNoteOpenedAt = Date.distantPast
     private var mouseTimer: Timer?
     private var screenObserver: NSObjectProtocol?
@@ -199,19 +218,21 @@ final class NotchController: ObservableObject {
 
     // MARK: Ja/Nein-Frage
 
-    /// Fragt in der Insel, ob die genannten Apps geschlossen werden sollen.
-    /// ⏎ = Ja, esc = Nein. Ohne Antwort gilt nach 30 Sekunden "Nein".
-    func askToQuit(_ names: [String]) async -> Bool {
-        // Eine noch offene Frage wird mit "Nein" beendet.
+    /// Fragt in der Insel, welche der genannten Apps geschlossen werden sollen.
+    /// Alle sind vorausgewählt; einzelne lassen sich abwählen. ⏎ = schließen, esc = nichts schließen.
+    /// Ohne Antwort gilt nach 30 Sekunden „nichts schließen“. Gibt die gewählten Namen zurück.
+    func askToQuit(_ names: [String]) async -> [String] {
+        // Eine noch offene Frage wird mit "nichts" beendet.
         if let pending = questionContinuation {
             questionContinuation = nil
-            pending.resume(returning: false)
+            pending.resume(returning: [])
         }
         questionTimeout?.cancel()
         collapseTask?.cancel()
         collapseTask = nil
 
-        let q = QuitQuestion(names: names)
+        let q = QuitQuestion(names: names, deadline: Date().addingTimeInterval(30))
+        questionSelection = Set(names)
         withAnimation(Self.spring) {
             isQuickNoteActive = false
             question = q
@@ -222,21 +243,27 @@ final class NotchController: ObservableObject {
         questionTimeout = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 30_000_000_000)
             guard let self, !Task.isCancelled, self.question?.id == q.id else { return }
+            Log.write("Nachfrage: keine Antwort nach 30 s → nichts schließen")
             self.answerQuestion(false)
         }
 
-        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+        return await withCheckedContinuation { (continuation: CheckedContinuation<[String], Never>) in
             self.questionContinuation = continuation
         }
     }
 
-    func answerQuestion(_ yes: Bool) {
+    func toggleQuestionItem(_ name: String) {
+        if questionSelection.contains(name) { questionSelection.remove(name) } else { questionSelection.insert(name) }
+    }
+
+    func answerQuestion(_ approve: Bool) {
         questionTimeout?.cancel()
         questionTimeout = nil
+        let chosen = approve ? (question?.names.filter { questionSelection.contains($0) } ?? []) : []
         let continuation = questionContinuation
         questionContinuation = nil
         withAnimation(Self.spring) { question = nil }
-        continuation?.resume(returning: yes)
+        continuation?.resume(returning: chosen)
         if isHovering {
             // Maus ist noch drüber: offen lassen
         } else {
@@ -245,14 +272,20 @@ final class NotchController: ObservableObject {
         if !isHeld, !isHovering { giveFocusBack() }
     }
 
+    // MARK: Profil-Fortschritt
+
+    func setRunStatus(_ status: RunStatus?) {
+        withAnimation(Self.spring) { runStatus = status }
+    }
+
     // MARK: Toast
 
-    /// Kurze Meldung als kleine Insel unter der Notch (ca. 2,5 Sekunden).
-    func showToast(_ text: String) {
+    /// Kurze Meldung als kleine Insel unter der Notch (ca. 2,8 Sekunden).
+    func showToast(_ text: String, status: CheckStatus = .ok) {
         toastTask?.cancel()
-        withAnimation(Self.spring) { toast = text }
+        withAnimation(Self.spring) { toast = Toast(text: text, status: status) }
         toastTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            try? await Task.sleep(nanoseconds: status == .ok ? 2_800_000_000 : 5_000_000_000)
             guard let self, !Task.isCancelled else { return }
             withAnimation(Self.spring) { self.toast = nil }
         }
@@ -306,7 +339,7 @@ final class NotchController: ObservableObject {
             // Aufgeklappt: großzügig den ganzen Insel-Bereich zählen – unabhängig davon,
             // ob die View ihre neue Größe schon gemeldet hat.
             let width = Self.expandedWidth + 24
-            let height = max(f.height, notchSize.height + 380) + 12
+            let height = max(f.height, notchSize.height + 300) + 12
             let open = NSRect(x: panel.frame.midX - width / 2, y: panel.frame.maxY - height,
                               width: width, height: height)
             onScreen = onScreen.union(open)
@@ -314,6 +347,11 @@ final class NotchController: ObservableObject {
         let inside = onScreen.insetBy(dx: -6, dy: -6).contains(NSEvent.mouseLocation)
 
         if panel.ignoresMouseEvents == inside { panel.ignoresMouseEvents = !inside }
+
+        // Zugeklappt erst aufklappen, wenn die Maus zwei Abfragen (~0,1 s) an der Notch bleibt –
+        // so klappt nichts auf, wenn man nur vorbeifährt. Mit gedrückter Maustaste (Ziehen) sofort.
+        insideTicks = inside ? insideTicks + 1 : 0
+        if inside, !isHovering, !isOpen, insideTicks < 2, NSEvent.pressedMouseButtons == 0 { return }
 
         if inside != isHovering {
             isHovering = inside
@@ -337,6 +375,27 @@ final class NotchController: ObservableObject {
         }
     }
 
+    // MARK: Vorschaubilder
+
+    /// Nur für die Vorschaubilder im Build (`--snapshot`): setzt den Anzeigezustand direkt.
+    func setPreviewState(expanded: Bool = false, toast: Toast? = nil, run: RunStatus? = nil,
+                         question names: [String]? = nil, deselected: Set<String> = [], quickNote: Bool = false) {
+        isExpanded = expanded
+        self.toast = toast
+        runStatus = run
+        if let names {
+            question = QuitQuestion(names: names, deadline: Date().addingTimeInterval(24))
+            questionSelection = Set(names).subtracting(deselected)
+        } else {
+            question = nil
+        }
+        isQuickNoteActive = quickNote
+    }
+
+    func setPreviewNotch(_ size: CGSize) {
+        notchSize = size
+    }
+
     // MARK: Position
 
     func updateFrame() {
@@ -344,7 +403,7 @@ final class NotchController: ObservableObject {
         let notch = Self.notchSize(on: screen)
         if notch != notchSize { notchSize = notch }
 
-        let size = CGSize(width: Self.panelWidth, height: notch.height + 600)
+        let size = CGSize(width: Self.panelWidth, height: notch.height + 720)
         if size != panelSize { panelSize = size }
 
         let frame = NSRect(x: (screen.frame.midX - size.width / 2).rounded(),
@@ -352,6 +411,11 @@ final class NotchController: ObservableObject {
                            width: size.width, height: size.height)
         panel.setFrame(frame, display: true)
     }
+
+    /// Hat der Bildschirm der Insel eine Kamera-Notch?
+    var hasNotch: Bool { (Self.targetScreen()?.safeAreaInsets.top ?? 0) > 0 }
+
+    var screenName: String { Self.targetScreen()?.localizedName ?? "Bildschirm" }
 
     private static func targetScreen() -> NSScreen? {
         NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main

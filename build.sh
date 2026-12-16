@@ -3,8 +3,16 @@
 # Ergebnis: build/FokusLauncher.app
 #   ./build.sh           → nur bauen
 #   ./build.sh install   → bauen, alte Version beenden, nach /Applications kopieren und starten
+#   ./build.sh test      → Selbsttest der Rechenlogik
 set -euo pipefail
 cd "$(dirname "$0")"
+
+# Selbsttest der Rechenlogik:  ./build.sh test
+if [ "${1:-}" = "test" ]; then
+  mkdir -p build
+  swiftc -swift-version 5 FokusLauncher/Logic.swift Tests/main.swift -o build/selftest
+  exec build/selftest
+fi
 
 APP="build/FokusLauncher.app"
 VERSION="$(cat VERSION 2>/dev/null || echo 1.0)"

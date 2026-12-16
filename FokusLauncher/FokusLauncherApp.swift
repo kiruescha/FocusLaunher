@@ -23,6 +23,18 @@ struct FokusLauncherApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        // Vorschaubilder für den Build: `FokusLauncher --snapshot <Ordner>` zeichnet die Oberfläche in Dateien
+        // und beendet sich. Nutzt einen eigenen Daten-Ordner (FOKUS_DATA_DIR), nie die echten Einstellungen.
+        if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), i + 1 < CommandLine.arguments.count {
+            let folder = URL(fileURLWithPath: CommandLine.arguments[i + 1], isDirectory: true)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    let ok = Snapshotter.run(to: folder)
+                    exit(ok ? 0 : 1)
+                }
+            }
+            return
+        }
         // Nur eine Kopie darf laufen (z.B. Xcode-Build + Kopie im Programme-Ordner),
         // sonst blockieren sich die Tastenkürzel gegenseitig.
         let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")

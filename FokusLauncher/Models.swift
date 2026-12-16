@@ -5,13 +5,15 @@ import Carbon.HIToolbox
 
 struct HotKeySpec: Codable, Equatable, Hashable {
     var enabled: Bool = true
+    /// Beschriftung der Taste, wie sie auf der Tastatur steht (z.B. "U", "Z", "F5")
     var key: String = "U"
     var control: Bool = true
     var option: Bool = true
     var command: Bool = true
     var shift: Bool = false
-
-    static let availableKeys: [String] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".map { String($0) }
+    /// Virtueller Tastencode aus der Aufnahme (ab Version 4). Fehlt er (alte Einstellungen),
+    /// wird die Taste mit der Beschriftung `key` im aktuellen Tastaturlayout gesucht.
+    var keyCode: Int? = nil
 
     var display: String {
         var s = ""
@@ -24,7 +26,11 @@ struct HotKeySpec: Codable, Equatable, Hashable {
 
     var hasModifier: Bool { control || option || command || shift }
 
-    var keyCode: UInt32? {
+    /// Der Code, der bei Carbon registriert wird.
+    @MainActor
+    var effectiveKeyCode: UInt32? {
+        if let keyCode, keyCode >= 0 { return UInt32(keyCode) }
+        if let code = KeyLayout.keyCode(for: key) { return UInt32(code) }
         guard let code = HotKeySpec.keyCodes[key.uppercased()] else { return nil }
         return UInt32(code)
     }
@@ -38,8 +44,13 @@ struct HotKeySpec: Codable, Equatable, Hashable {
         return m
     }
 
-    // Hinweis: Die Codes beziehen sich auf die Tastenposition (US-Layout).
-    // Auf einer deutschen Tastatur sind deshalb Y und Z vertauscht.
+    /// Gleiche Tastenkombination (unabhängig davon, ob an/aus)?
+    func sameCombination(as other: HotKeySpec) -> Bool {
+        control == other.control && option == other.option && command == other.command && shift == other.shift
+            && key.uppercased() == other.key.uppercased()
+    }
+
+    // Rückfall: Tastenpositionen im US-Layout (nur, falls das Layout nicht gelesen werden kann).
     static let keyCodes: [String: Int] = [
         "A": kVK_ANSI_A, "B": kVK_ANSI_B, "C": kVK_ANSI_C, "D": kVK_ANSI_D,
         "E": kVK_ANSI_E, "F": kVK_ANSI_F, "G": kVK_ANSI_G, "H": kVK_ANSI_H,
@@ -261,7 +272,7 @@ enum PomodoroPreset: String, CaseIterable, Identifiable {
 
 struct AppConfig: Equatable {
     /// Aktuelle Version der Einstellungsdatei (für automatische Updates alter Einstellungen).
-    static let currentVersion = 3
+    static let currentVersion = 4
     static let uniApps: [AppLaunch] = [
         AppLaunch(name: "Goodnotes", mode: .fullscreen),
         AppLaunch(name: "PDFgear", mode: .fullscreen),
@@ -336,6 +347,7 @@ struct AppConfig: Equatable {
                 }
             }
         }
+        // Version 4: neue Felder haben Standardwerte, nichts muss umgebaut werden.
         configVersion = AppConfig.currentVersion
     }
 }

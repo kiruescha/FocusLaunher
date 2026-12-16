@@ -20,6 +20,16 @@ final class InboxStore: ObservableObject {
 
     var openCount: Int { items.filter { !$0.done }.count }
 
+    /// Einträge, die den Suchtext enthalten (Titel, Inhalt oder Fach).
+    func matching(_ query: String) -> [InboxItem] {
+        let q = query.trimmed.lowercased()
+        guard !q.isEmpty else { return items }
+        return items.filter {
+            $0.title.lowercased().contains(q) || $0.content.lowercased().contains(q)
+                || ($0.subject?.lowercased().contains(q) ?? false)
+        }
+    }
+
     /// Offene Einträge mit "Später lesen" (werden z.B. beim Uni-Start automatisch geöffnet).
     var readLaterItems: [InboxItem] { items.filter { !$0.done && $0.readLater } }
 
@@ -59,25 +69,8 @@ final class InboxStore: ObservableObject {
         }
     }
 
-    /// Sucht "#Fach"-Tags (nur am Wortanfang, damit z.B. Link-Anker wie "seite#abschnitt" nicht zählen).
-    /// Gibt den Text ohne Tags und das erste gefundene Fach zurück.
     static func extractSubject(from raw: String) -> (text: String, subject: String?) {
-        guard raw.contains("#"),
-              let regex = try? NSRegularExpression(pattern: "(^|\\s)#([\\p{L}][\\p{L}\\p{N}_-]*)") else {
-            return (raw, nil)
-        }
-        let ns = raw as NSString
-        let matches = regex.matches(in: raw, range: NSRange(location: 0, length: ns.length))
-        guard let first = matches.first else { return (raw, nil) }
-        let subject = ns.substring(with: first.range(at: 2))
-        let stripped = regex.stringByReplacingMatches(in: raw, range: NSRange(location: 0, length: ns.length),
-                                                      withTemplate: "$1")
-        // doppelte Leerzeichen, die durch das Entfernen entstehen, aufräumen
-        let tidy = stripped
-            .components(separatedBy: "\n")
-            .map { line in line.split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ") }
-            .joined(separator: "\n")
-        return (tidy, subject)
+        SubjectParser.extract(from: raw)
     }
 
     func addLink(_ url: URL, subject: String? = nil) {
@@ -206,7 +199,16 @@ final class InboxStore: ObservableObject {
 
     private func load() {
         guard let data = try? Data(contentsOf: dataFile) else { return }
-        items = (try? JSONDecoder().decode([InboxItem].self, from: data)) ?? []
+        do {
+            items = try JSONDecoder().decode([InboxItem].self, from: data)
+        } catch {
+            // Nie überschreiben: kaputte Datei sichern, damit nichts verloren geht.
+            let stamp = Int(Date().timeIntervalSince1970)
+            let backup = dataFile.deletingLastPathComponent().appendingPathComponent("inbox-defekt-\(stamp).json")
+            try? FileManager.default.copyItem(at: dataFile, to: backup)
+            Log.write("Inbox-Datei nicht lesbar, gesichert als \(backup.lastPathComponent): \(error)")
+            items = []
+        }
     }
 
     private func save() {
