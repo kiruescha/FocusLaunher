@@ -1,64 +1,296 @@
 import AppKit
+import Carbon.HIToolbox
 import Combine
 import SwiftUI
 
+// MARK: - Fenster
+
+/// Einstellungen im selben Bedienfeld-Design wie die Insel:
+/// links die nummerierten Bereiche, rechts Module.
 struct SettingsView: View {
     @EnvironmentObject private var state: AppState
-    @State private var selection: SidebarItem? = .general
-
-    enum SidebarItem: Hashable {
-        case general
-        case profile(UUID)
-    }
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: $selection) {
-                Section("App") {
-                    Label("Allgemein & Pomodoro", systemImage: "gearshape")
-                        .tag(SidebarItem.general)
-                }
-                Section("Profile") {
-                    ForEach(state.config.profiles) { profile in
-                        Label(profile.name, systemImage: profile.symbol)
-                            .tag(SidebarItem.profile(profile.id))
+        HStack(spacing: 0) {
+            SettingsSidebar()
+                .frame(width: 214)
+            Hairline(vertical: true)
+            detail
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .background(Theme.body)
+        .foregroundStyle(Theme.text)
+        .environment(\.colorScheme, .dark)
+        .tint(Theme.signal)
+        .frame(minWidth: 780, minHeight: 540)
+    }
+
+    @ViewBuilder
+    private var detail: some View {
+        switch state.settingsPage {
+        case .check:
+            SettingsPageView(number: "01", title: "Systemcheck") { CheckPage() }
+        case .timer:
+            SettingsPageView(number: "02", title: "Timer") { TimerPage() }
+        case .keys:
+            SettingsPageView(number: "03", title: "Tastenkürzel") { KeysPage() }
+        case .inbox:
+            SettingsPageView(number: "04", title: "Inbox") { InboxPage() }
+        case .system:
+            SettingsPageView(number: "05", title: "System & Updates") { SystemPage() }
+        case .profile(let id):
+            if let index = state.config.profiles.firstIndex(where: { $0.id == id }) {
+                SettingsPageView(number: "P\(index + 1)", title: "Profil \(state.config.profiles[index].name)") {
+                    ProfileEditor(profile: state.binding(forProfile: id)) {
+                        state.deleteProfile(id: id)
+                        state.settingsPage = .check
                     }
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                HStack {
-                    Button {
-                        selection = .profile(state.addProfile())
-                    } label: {
-                        Label("Profil hinzufügen", systemImage: "plus")
-                    }
-                    Spacer()
-                }
-                .buttonStyle(.borderless)
-                .padding(10)
-            }
-            .navigationSplitViewColumnWidth(min: 190, ideal: 210)
-        } detail: {
-            switch selection {
-            case .profile(let id) where state.config.profiles.contains(where: { $0.id == id }):
-                ProfileEditor(profile: state.binding(forProfile: id)) {
-                    state.deleteProfile(id: id)
-                    selection = .general
                 }
                 .id(id)
-            default:
-                GeneralSettingsView()
+            } else {
+                SettingsPageView(number: "01", title: "Systemcheck") { CheckPage() }
             }
         }
-        .frame(minWidth: 720, minHeight: 520)
     }
 }
 
-// MARK: - Allgemein
+struct SettingsPageView<Content: View>: View {
+    let number: String
+    let title: String
+    @ViewBuilder var content: Content
 
-struct GeneralSettingsView: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Engraved(number, size: 11, color: Theme.signal, weight: .bold)
+                Engraved(title, size: 11, color: Theme.text, weight: .bold)
+                Spacer()
+            }
+            .padding(.horizontal, 18)
+            .frame(height: 44)
+            Hairline()
+            ScrollArea {
+                VStack(alignment: .leading, spacing: 12) {
+                    content
+                }
+                .padding(18)
+                .frame(maxWidth: 640, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
+// MARK: - Seitenleiste
+
+struct SettingsSidebar: View {
     @EnvironmentObject private var state: AppState
-    private let permissionTimer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 9) {
+                FocusMark(size: 22)
+                VStack(alignment: .leading, spacing: 2) {
+                    Engraved("Fokus-Launcher", size: 9.5, color: Theme.text, weight: .bold)
+                    Engraved("Mod. \(Updater.currentVersion)", size: 7.5, color: Theme.textFaint)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 44)
+            Hairline()
+
+            ScrollArea {
+                VStack(alignment: .leading, spacing: 2) {
+                    Engraved("Gerät", size: 7.5, color: Theme.textFaint)
+                        .padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 4)
+                    let worst = state.checkIssues.map(\.status).max() ?? .ok
+                    SidebarKey(number: "01", title: "Systemcheck", page: .check, led: Theme.color(worst))
+                    SidebarKey(number: "02", title: "Timer", page: .timer)
+                    SidebarKey(number: "03", title: "Tastenkürzel", page: .keys,
+                               led: state.hotKeyProblems.isEmpty ? nil : Theme.warn)
+                    SidebarKey(number: "04", title: "Inbox", page: .inbox)
+                    SidebarKey(number: "05", title: "System & Updates", page: .system)
+
+                    Engraved("Profile", size: 7.5, color: Theme.textFaint)
+                        .padding(.horizontal, 8).padding(.top, 14).padding(.bottom, 4)
+                    ForEach(Array(state.config.profiles.enumerated()), id: \.element.id) { index, profile in
+                        SidebarKey(number: "P\(index + 1)", title: profile.name, page: .profile(profile.id),
+                                   led: state.activeProfileID == profile.id ? Theme.ok : nil)
+                    }
+                    Button {
+                        state.settingsPage = .profile(state.addProfile())
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "plus").font(.system(size: 9, weight: .bold))
+                            Text("PROFIL")
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    .buttonStyle(KeyStyle(kind: .quiet, height: 26, fullWidth: true))
+                    .padding(.top, 4)
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 10)
+            }
+
+            Hairline()
+            HStack(spacing: 6) {
+                Keycap(text: AppState.panelHotKey.display)
+                Engraved("Insel auf/zu", size: 7.5, color: Theme.textFaint)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 34)
+        }
+        .background(Theme.surface.opacity(0.55))
+    }
+}
+
+struct SidebarKey: View {
+    @EnvironmentObject private var state: AppState
+    let number: String
+    let title: String
+    let page: SettingsPage
+    var led: Color? = nil
+
+    var body: some View {
+        let selected = state.settingsPage == page
+        Button {
+            state.settingsPage = page
+        } label: {
+            HStack(spacing: 8) {
+                Engraved(number, size: 8.5, color: selected ? Theme.signal : Theme.textFaint)
+                    .frame(width: 18, alignment: .leading)
+                Text(title)
+                    .font(Theme.sans(12.5, selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Theme.text : Theme.textDim)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if let led { LED(color: led, size: 5) }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.radiusKey, style: .continuous)
+                    .fill(selected ? Theme.key : Color.clear)
+            )
+            .overlay(alignment: .leading) {
+                if selected {
+                    Rectangle().fill(Theme.signal).frame(width: 2, height: 14)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - 01 Systemcheck
+
+struct CheckPage: View {
+    @EnvironmentObject private var state: AppState
+    @ObservedObject private var updater = Updater.shared
+    private let refreshTimer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
+    @State private var tick = 0
+
+    var body: some View {
+        let checks = state.systemChecks
+        let issues = checks.filter { $0.status != .ok }
+        Module(number: "A", title: "Status") {
+            VStack(spacing: 0) {
+                ForEach(Array(checks.enumerated()), id: \.element.id) { index, check in
+                    if index > 0 { Hairline() }
+                    HStack(spacing: 10) {
+                        LED(color: Theme.color(check.status), size: 7)
+                        Engraved(check.title, size: 9, color: Theme.text)
+                            .frame(width: 128, alignment: .leading)
+                        Text(check.detail)
+                            .font(Theme.sans(12))
+                            .foregroundStyle(Theme.textDim)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        if let fix = check.fix {
+                            Button(check.fixTitle.uppercased()) { state.perform(fix) }
+                                .buttonStyle(KeyStyle(kind: check.status == .error ? .primary : .normal, height: 24))
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+            }
+        } trailing: {
+            Engraved(issues.isEmpty ? "Alles in Ordnung" : "\(issues.count) offen", size: 8.5,
+                     color: issues.isEmpty ? Theme.ok : Theme.warn)
+        }
+        .onAppear {
+            state.refreshAccessibility()
+            state.refreshNotificationStatus()
+        }
+        .onReceive(refreshTimer) { _ in
+            state.refreshAccessibility()
+            tick += 1
+        }
+
+        Module(number: "B", title: "Bedienung") {
+            VStack(spacing: 0) {
+                GuideRow(keys: "Maus an die Notch", text: "Die Insel fährt aus: Profile, Timer, Inbox.")
+                Hairline()
+                GuideRow(keys: AppState.panelHotKey.display, text: "Insel per Tastatur auf- und zuklappen.")
+                ForEach(state.config.profiles.filter { $0.hotKey.enabled }) { profile in
+                    Hairline()
+                    GuideRow(keys: profile.hotKey.display, text: "Profil „\(profile.name)“ starten.")
+                }
+                if state.config.pomodoroHotKey.enabled {
+                    Hairline()
+                    GuideRow(keys: state.config.pomodoroHotKey.display, text: "Timer starten und pausieren.")
+                }
+                if state.config.quickNoteHotKey.enabled {
+                    Hairline()
+                    GuideRow(keys: state.config.quickNoteHotKey.display, text: "Schnelle Notiz in die Inbox.")
+                }
+                if state.config.inboxHotKey.enabled {
+                    Hairline()
+                    GuideRow(keys: state.config.inboxHotKey.display, text: "Inbox-Fenster öffnen.")
+                }
+                Hairline()
+                GuideRow(keys: "Ziehen auf die Notch", text: "Dateien, Links und Text landen in der Inbox.")
+            }
+        }
+
+        Module(number: "C", title: "Hilfe") {
+            HStack(spacing: 8) {
+                Button("PROTOKOLL ÖFFNEN") { state.openLog() }
+                    .buttonStyle(KeyStyle(kind: .normal, height: 26))
+                Button("DATEN-ORDNER") { state.revealConfigFolder() }
+                    .buttonStyle(KeyStyle(kind: .normal, height: 26))
+                Spacer()
+                Text("Im Protokoll steht jeder Schritt eines Profil-Starts.")
+                    .font(Theme.sans(11))
+                    .foregroundStyle(Theme.textDim)
+            }
+        }
+    }
+}
+
+struct GuideRow: View {
+    let keys: String
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Keycap(text: keys)
+                .frame(width: 150, alignment: .leading)
+            Text(text)
+                .font(Theme.sans(12))
+                .foregroundStyle(Theme.textDim)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 7)
+    }
+}
+
+// MARK: - 02 Timer
+
+struct TimerPage: View {
+    @EnvironmentObject private var state: AppState
 
     private var presetBinding: Binding<PomodoroPreset> {
         Binding(
@@ -69,145 +301,353 @@ struct GeneralSettingsView: View {
         )
     }
 
-    private var roundsTitle: String {
-        let n = state.config.pomodoro.totalRounds
-        return n == 0 ? "Runden gesamt: endlos" : "Runden gesamt: \(n)"
-    }
+    var body: some View {
+        Module(number: "A", title: "Rhythmus") {
+            VStack(alignment: .leading, spacing: 10) {
+                SettingRow(title: "Vorlage", detail: "Fokus/Pause in Minuten. Eigene Werte stellst du unten ein.") {
+                    SegmentKeys(options: PomodoroPreset.allCases.map { (value: $0, label: $0.label) },
+                                selection: presetBinding)
+                }
+                HStack(spacing: 6) {
+                    MiniStepper(title: "Fokus", value: $state.config.pomodoro.focusMinutes, range: 5...180, step: 5, unit: "min")
+                    MiniStepper(title: "Kurze Pause", value: $state.config.pomodoro.shortBreakMinutes, range: 1...30, step: 1, unit: "min")
+                    MiniStepper(title: "Lange Pause", value: $state.config.pomodoro.longBreakMinutes, range: 5...60, step: 5, unit: "min")
+                }
+                HStack(spacing: 6) {
+                    MiniStepper(title: "Lange Pause nach", value: $state.config.pomodoro.sessionsUntilLongBreak,
+                                range: 2...8, step: 1, unit: "Runden")
+                    MiniStepper(title: "Runden gesamt", value: $state.config.pomodoro.totalRounds,
+                                range: 0...12, step: 1, unit: "", zeroLabel: "endlos")
+                }
+            }
+        }
 
-    private var accessibilityText: String {
-        state.accessibilityGranted
-            ? "Erlaubt ✓"
-            : "Nötig, damit Apps im Vollbild bzw. maximiert öffnen und erkannt wird, welche Apps offene Fenster haben."
+        Module(number: "B", title: "Ablauf") {
+            VStack(spacing: 0) {
+                SwitchRow(title: "Pausen automatisch starten", isOn: $state.config.pomodoro.autoStartBreaks)
+                Hairline()
+                SwitchRow(title: "Nächste Fokus-Runde automatisch starten", isOn: $state.config.pomodoro.autoStartFocus)
+                Hairline()
+                SwitchRow(title: "Ton am Ende einer Phase", detail: "Dezent, leiser als der Systemton.",
+                          isOn: $state.config.pomodoro.playSound)
+            }
+        }
+
+        Text("Ein laufender Timer übersteht Neustart und Update: Die App merkt sich, wann die Phase endet.")
+            .font(Theme.sans(11))
+            .foregroundStyle(Theme.textDim)
+    }
+}
+
+// MARK: - 03 Tastenkürzel
+
+struct KeysPage: View {
+    @EnvironmentObject private var state: AppState
+
+    var body: some View {
+        Module(number: "A", title: "Profile") {
+            VStack(spacing: 0) {
+                ForEach(Array(state.config.profiles.enumerated()), id: \.element.id) { index, profile in
+                    if index > 0 { Hairline() }
+                    HotKeyRow(name: profile.name, title: "\(profile.name) starten",
+                              spec: state.binding(forProfile: profile.id).hotKey)
+                }
+            }
+        }
+        Module(number: "B", title: "Werkzeuge") {
+            VStack(spacing: 0) {
+                HotKeyRow(name: "Pomodoro", title: "Timer Start/Pause", spec: $state.config.pomodoroHotKey)
+                Hairline()
+                HotKeyRow(name: "Schnelle Notiz", title: "Schnelle Notiz", spec: $state.config.quickNoteHotKey)
+                Hairline()
+                HotKeyRow(name: "Inbox", title: "Inbox-Fenster", spec: $state.config.inboxHotKey)
+                Hairline()
+                SettingRow(title: "Insel auf/zu", detail: "Fest eingestellt, als Rückfall für die Maus.") {
+                    Keycap(text: AppState.panelHotKey.display)
+                }
+                .padding(.vertical, 4)
+            }
+        }
+        Text("Kürzel ändern: auf das Feld klicken und die neue Kombination drücken. esc bricht ab, ⌫ entfernt das Kürzel. Es zählt die Taste, wie sie auf deiner Tastatur beschriftet ist.")
+            .font(Theme.sans(11))
+            .foregroundStyle(Theme.textDim)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Eine Zeile mit Kürzel-Aufnahme und Konflikt-Anzeige.
+struct HotKeyRow: View {
+    @EnvironmentObject private var state: AppState
+    let name: String
+    let title: String
+    @Binding var spec: HotKeySpec
+
+    private var problem: String? {
+        guard spec.enabled else { return nil }
+        if let other = state.duplicateName(for: spec, excluding: name) { return "Gleiches Kürzel wie „\(other)“" }
+        if state.hotKeyProblems.contains(where: { $0.hasPrefix(name + " (") }) {
+            return "Von einer anderen App oder macOS belegt"
+        }
+        return nil
     }
 
     var body: some View {
-        Form {
-            Section {
-                Picker("Vorlage", selection: presetBinding) {
-                    ForEach(PomodoroPreset.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                Stepper("Fokus: \(state.config.pomodoro.focusMinutes) Min.",
-                        value: $state.config.pomodoro.focusMinutes, in: 5...180, step: 5)
-                Stepper("Kurze Pause: \(state.config.pomodoro.shortBreakMinutes) Min.",
-                        value: $state.config.pomodoro.shortBreakMinutes, in: 1...30)
-                Stepper("Lange Pause: \(state.config.pomodoro.longBreakMinutes) Min.",
-                        value: $state.config.pomodoro.longBreakMinutes, in: 5...60, step: 5)
-                Stepper("Lange Pause nach \(state.config.pomodoro.sessionsUntilLongBreak) Runden",
-                        value: $state.config.pomodoro.sessionsUntilLongBreak, in: 2...8)
-                Stepper(roundsTitle, value: $state.config.pomodoro.totalRounds, in: 0...12)
-                Toggle("Pausen automatisch starten", isOn: $state.config.pomodoro.autoStartBreaks)
-                Toggle("Nächste Fokus-Runde automatisch starten", isOn: $state.config.pomodoro.autoStartFocus)
-                Toggle("Dezenter Ton am Ende einer Phase", isOn: $state.config.pomodoro.playSound)
-            } header: {
-                Text("Pomodoro")
-            } footer: {
-                Text("Vorlage wählen oder unten eigene Werte einstellen. „Runden gesamt“ = nach so vielen Fokus-Runden ist Schluss (0 = endlos).")
-            }
-
-            Section("Tastenkürzel") {
-                HotKeyEditor(title: "Pomodoro Start/Pause", spec: $state.config.pomodoroHotKey)
-                HotKeyEditor(title: "Inbox öffnen", spec: $state.config.inboxHotKey)
-                HotKeyEditor(title: "Schnelle Notiz (öffnet ein Textfeld in der Notch)", spec: $state.config.quickNoteHotKey)
-                if !state.hotKeyProblems.isEmpty {
-                    Text("Diese Kürzel sind schon von einer anderen App belegt: \(state.hotKeyProblems.joined(separator: ", "))")
-                        .foregroundStyle(.orange)
+        HStack(spacing: 10) {
+            LED(color: problem == nil ? Theme.ok : Theme.error, isOn: spec.enabled, size: 6)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(Theme.sans(12.5, .medium))
+                if let problem {
+                    Text(problem)
+                        .font(Theme.sans(11))
+                        .foregroundStyle(Theme.error)
                 }
             }
+            Spacer(minLength: 8)
+            HotKeyRecorder(spec: $spec)
+        }
+        .padding(.vertical, 6)
+    }
+}
 
-            Section {
-                StringListEditor(title: "Fächer", items: $state.config.subjects,
-                                 placeholder: "z.B. Mathe", kind: .none)
-            } header: {
-                Text("Inbox")
-            } footer: {
-                Text("Tipp: Schreib „#Mathe“ in eine Notiz – sie wird dann automatisch dem Fach zugeordnet (neue Fächer werden hier ergänzt).")
+/// Nimmt eine Tastenkombination per Tastendruck auf.
+@MainActor
+final class HotKeyRecording: ObservableObject {
+    @Published var isRecording = false
+    @Published var hint: String?
+    private var monitor: Any?
+    private var resignObserver: NSObjectProtocol?
+
+    func start(onResult: @escaping (HotKeySpec?) -> Void) {
+        guard !isRecording else { return }
+        isRecording = true
+        hint = nil
+        // Solange aufgenommen wird, dürfen die alten Kürzel nicht auslösen.
+        HotKeyManager.shared.unregisterAll()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+            guard let self else { return event }
+            return self.handle(event, onResult: onResult)
+        }
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stop() }
+        }
+    }
+
+    func stop() {
+        guard isRecording else { return }
+        isRecording = false
+        hint = nil
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        resignObserver = nil
+        AppState.shared.registerHotKeys()
+    }
+
+    private func handle(_ event: NSEvent, onResult: (HotKeySpec?) -> Void) -> NSEvent? {
+        let flags = event.modifierFlags.intersection([.control, .option, .command, .shift])
+        let code = Int(event.keyCode)
+        if flags.isEmpty, code == kVK_Escape {
+            stop()
+            return nil
+        }
+        if flags.isEmpty, code == kVK_Delete || code == kVK_ForwardDelete {
+            onResult(nil)
+            stop()
+            return nil
+        }
+        guard flags.contains(.control) || flags.contains(.option) || flags.contains(.command) else {
+            hint = "Mit ⌃, ⌥ oder ⌘ kombinieren"
+            return nil
+        }
+        guard let label = KeyLayout.label(for: code) else {
+            hint = "Diese Taste geht nicht"
+            return nil
+        }
+        let spec = HotKeySpec(enabled: true, key: label,
+                              control: flags.contains(.control), option: flags.contains(.option),
+                              command: flags.contains(.command), shift: flags.contains(.shift),
+                              keyCode: code)
+        onResult(spec)
+        stop()
+        return nil
+    }
+}
+
+struct HotKeyRecorder: View {
+    @Binding var spec: HotKeySpec
+    @StateObject private var recording = HotKeyRecording()
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let hint = recording.hint {
+                Text(hint)
+                    .font(Theme.sans(11))
+                    .foregroundStyle(Theme.warn)
             }
-
-            Section {
-                Toggle("Hängende Apps nach ein paar Sekunden erzwingen (ungespeicherte Änderungen gehen verloren)",
-                       isOn: $state.config.forceQuitStuckApps)
-            } header: {
-                Text("Apps schließen")
-            } footer: {
-                Text("Ohne diese Option fragen Apps mit ungespeicherten Änderungen selbst nach. Was dann noch offen ist, zeigt die Notch unter „Noch offen“ mit einem Knopf zum Erzwingen.")
-            }
-
-            Section("Berechtigungen") {
-                HStack(alignment: .top) {
-                    Image(systemName: state.accessibilityGranted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(state.accessibilityGranted ? Color.green : Color.orange)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Bedienungshilfen")
-                            .font(.body.weight(.medium))
-                        Text(accessibilityText)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+            Button {
+                if recording.isRecording {
+                    recording.stop()
+                } else {
+                    recording.start { result in
+                        if let result {
+                            spec = result
+                        } else {
+                            spec.enabled = false
+                        }
                     }
-                    Spacer()
-                    if !state.accessibilityGranted {
-                        Button("Erlauben …") { state.requestAccessibility() }
+                }
+            } label: {
+                Group {
+                    if recording.isRecording {
+                        Text("KOMBINATION DRÜCKEN …")
+                    } else if spec.enabled {
+                        KeyCombo(text: spec.display, size: 12, color: Theme.text)
+                    } else {
+                        Text("KEIN KÜRZEL")
                     }
                 }
-                PermissionLine(symbol: "gearshape.2", title: "Automation",
-                               text: "Beim ersten Mal fragt macOS, ob der Fokus-Launcher Spotify (Playlist abspielen/pausieren) und Finder (Fenster schließen) steuern darf – bitte „OK“ klicken.",
-                               buttonTitle: "Einstellungen öffnen",
-                               url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")
-                PermissionLine(symbol: "bell.badge", title: "Mitteilungen",
-                               text: "Für die Meldung am Ende einer Pomodoro-Phase.",
-                               buttonTitle: "Einstellungen öffnen",
-                               url: "x-apple.systempreferences:com.apple.preference.notifications")
-                Text("Falls nach dem Aktualisieren etwas nicht mehr klappt: In Systemeinstellungen → Datenschutz & Sicherheit → Bedienungshilfen den alten Eintrag „FokusLauncher“ mit − entfernen und neu erlauben.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                .frame(minWidth: 96)
             }
+            .buttonStyle(KeyStyle(kind: recording.isRecording ? .primary : .normal, height: 26))
+            .help("Klicken und neue Tastenkombination drücken")
 
-            UpdateSection()
+            IconKey(symbol: "xmark", size: 22, kind: .quiet, help: "Kürzel entfernen") {
+                recording.stop()
+                spec.enabled = false
+            }
+            .opacity(spec.enabled && !recording.isRecording ? 1 : 0)
+            .disabled(!spec.enabled || recording.isRecording)
+        }
+        .onDisappear { recording.stop() }
+    }
+}
 
-            Section("System") {
-                Toggle("Beim Anmelden automatisch starten", isOn: $state.launchAtLogin)
-                HStack {
-                    Button("Einstellungs-Ordner im Finder zeigen") { state.revealConfigFolder() }
-                    Button("Protokoll öffnen") { state.openLog() }
-                    Spacer()
-                    Button("Fokus-Launcher beenden") { NSApp.terminate(nil) }
-                }
-                Text("Der Fokus-Launcher läuft unsichtbar im Hintergrund – fahr mit der Maus an die Kamera-Notch, um ihn zu öffnen.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+// MARK: - 04 Inbox
+
+struct InboxPage: View {
+    @EnvironmentObject private var state: AppState
+
+    var body: some View {
+        Module(number: "A", title: "Fächer") {
+            VStack(alignment: .leading, spacing: 8) {
+                StringListEditor(items: $state.config.subjects, placeholder: "z.B. Mathe", kind: .none)
+                Text("Schreib „#Mathe“ in eine Notiz, dann wird sie dem Fach zugeordnet. Neue Fächer kommen automatisch dazu.")
+                    .font(Theme.sans(11))
+                    .foregroundStyle(Theme.textDim)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .formStyle(.grouped)
-        .navigationTitle("Allgemein")
-        .onAppear { state.refreshAccessibility() }
-        .onReceive(permissionTimer) { _ in
-            if !state.accessibilityGranted { state.refreshAccessibility() }
+        Module(number: "B", title: "Fenster") {
+            VStack(spacing: 0) {
+                SwitchRow(title: "Inbox-Fenster immer im Vordergrund", isOn: $state.config.inboxFloating)
+                Hairline()
+                SettingRow(title: "Abgelegte Dateien", detail: "Kopien liegen im Ordner „Inbox-Dateien“.") {
+                    Button("ORDNER ZEIGEN") { state.inbox.revealFolder() }
+                        .buttonStyle(KeyStyle(kind: .normal, height: 24))
+                }
+            }
         }
     }
 }
 
-struct PermissionLine: View {
-    let symbol: String
-    let title: String
-    let text: String
-    let buttonTitle: String
-    let url: String
+// MARK: - 05 System & Updates
+
+struct SystemPage: View {
+    @EnvironmentObject private var state: AppState
+    @ObservedObject private var updater = Updater.shared
+
+    private var statusText: String {
+        switch updater.phase {
+        case .idle: return "Noch nicht geprüft"
+        case .checking: return "Prüfe …"
+        case .upToDate: return "Aktuell"
+        case .available(let v): return "Version \(v) verfügbar"
+        case .installing(let v): return "Installiere \(v) …"
+        case .failed(let text): return text
+        }
+    }
+
+    private var statusColor: Color {
+        switch updater.phase {
+        case .failed: return Theme.error
+        case .available, .installing, .checking: return Theme.warn
+        case .upToDate: return Theme.ok
+        case .idle: return Theme.ledOff
+        }
+    }
+
+    private var updateAvailable: Bool {
+        if case .available = updater.phase { return true }
+        return false
+    }
 
     var body: some View {
-        HStack(alignment: .top) {
-            Image(systemName: symbol)
-                .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body.weight(.medium))
-                Text(text)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+        Module(number: "A", title: "Updates") {
+            VStack(spacing: 0) {
+                SettingRow(title: "Installierte Version") {
+                    Readout(text: Updater.currentVersion, size: 11)
+                }
+                Hairline()
+                SettingRow(title: "Status", detail: statusText) {
+                    HStack(spacing: 8) {
+                        LED(color: statusColor, size: 7)
+                        if updateAvailable {
+                            Button("JETZT INSTALLIEREN") { updater.install() }
+                                .buttonStyle(KeyStyle(kind: .primary, height: 24))
+                                .disabled(!Updater.canInstall)
+                        }
+                        Button("PRÜFEN") { updater.check(userInitiated: true) }
+                            .buttonStyle(KeyStyle(kind: .normal, height: 24))
+                    }
+                }
+                Hairline()
+                SwitchRow(title: "Updates automatisch installieren",
+                          detail: "Nie während ein Timer läuft. Prüfsumme wird kontrolliert.",
+                          isOn: $state.config.autoUpdate)
+                Hairline()
+                SettingRow(title: "Quelle", detail: "GitHub: besitzer/repo") {
+                    InsetField {
+                        PlainField(prompt: "besitzer/repo", text: $state.config.updateRepo, size: 12)
+                    }
+                    .frame(width: 230)
+                }
+                if !Updater.canInstall {
+                    Hairline()
+                    HStack(spacing: 8) {
+                        LED(color: Theme.warn, size: 6)
+                        Text("Updates gehen nur, wenn die App im Programme-Ordner liegt (nicht beim Start aus Xcode).")
+                            .font(Theme.sans(11))
+                            .foregroundStyle(Theme.warn)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.vertical, 6)
+                }
             }
-            Spacer()
-            Button(buttonTitle) {
-                if let link = URL(string: url) { NSWorkspace.shared.open(link) }
+        }
+
+        Module(number: "B", title: "Apps schließen") {
+            SwitchRow(title: "Hängende Apps nach ein paar Sekunden erzwingen",
+                      detail: "Ungespeicherte Änderungen gehen dann verloren. Ohne diese Option zeigt die Insel „Noch offen“ mit der Taste „Erzwingen“.",
+                      isOn: $state.config.forceQuitStuckApps)
+        }
+
+        Module(number: "C", title: "Gerät") {
+            VStack(spacing: 0) {
+                SwitchRow(title: "Beim Anmelden automatisch starten", isOn: $state.launchAtLogin)
+                Hairline()
+                HStack(spacing: 8) {
+                    Button("DATEN-ORDNER") { state.revealConfigFolder() }
+                        .buttonStyle(KeyStyle(kind: .normal, height: 26))
+                    Button("PROTOKOLL") { state.openLog() }
+                        .buttonStyle(KeyStyle(kind: .normal, height: 26))
+                    Spacer()
+                    Button("FOKUS-LAUNCHER BEENDEN") { NSApp.terminate(nil) }
+                        .buttonStyle(KeyStyle(kind: .danger, height: 26))
+                }
+                .padding(.top, 8)
             }
         }
     }
@@ -229,168 +669,204 @@ struct ProfileEditor: View {
     }
 
     var body: some View {
-        Form {
-            Section("Profil") {
-                TextField("Name", text: $profile.name)
-                Picker("Symbol", selection: $profile.symbol) {
-                    ForEach(FocusProfile.symbols, id: \.self) { symbol in
-                        Label(symbol, systemImage: symbol).labelStyle(.iconOnly).tag(symbol)
+        Module(number: "A", title: "Profil") {
+            VStack(alignment: .leading, spacing: 0) {
+                SettingRow(title: "Name") {
+                    InsetField { PlainField(prompt: "Name", text: $profile.name) }
+                        .frame(width: 230)
+                }
+                Hairline()
+                SettingRow(title: "Symbol") {
+                    HStack(spacing: 4) {
+                        ForEach(FocusProfile.symbols, id: \.self) { symbol in
+                            Button {
+                                profile.symbol = symbol
+                            } label: {
+                                Image(systemName: symbol)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .frame(width: 14)
+                            }
+                            .buttonStyle(KeyStyle(kind: .normal, height: 24, selected: profile.symbol == symbol, hPadding: 6))
+                        }
                     }
                 }
-                HotKeyEditor(title: "Tastenkürzel", spec: $profile.hotKey)
+                Hairline()
+                HotKeyRow(name: profile.name, title: "Tastenkürzel", spec: $profile.hotKey)
             }
+        } trailing: {
+            Button {
+                state.runProfile(id: profile.id)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "play.fill").font(.system(size: 8, weight: .bold))
+                    Text("JETZT STARTEN")
+                }
+            }
+            .buttonStyle(KeyStyle(kind: .primary, height: 20))
+        }
 
-            Section {
-                Picker("Beim Start", selection: $profile.quitMode) {
-                    ForEach(QuitMode.allCases) { Text($0.label).tag($0) }
+        Module(number: "B", title: "Aufräumen") {
+            VStack(alignment: .leading, spacing: 0) {
+                SettingRow(title: "Beim Start") {
+                    SegmentKeys(options: [(value: QuitMode.none, label: "NICHTS"),
+                                          (value: QuitMode.listed, label: "BESTIMMTE"),
+                                          (value: QuitMode.allExceptKeep, label: "ALLES AUSSER …")],
+                                selection: $profile.quitMode)
                 }
                 switch profile.quitMode {
                 case .none:
                     EmptyView()
                 case .listed:
+                    Hairline()
                     StringListEditor(title: "Diese Apps beenden", items: $profile.appsToQuit,
                                      placeholder: "App-Name, z.B. Discord", kind: .app)
+                        .padding(.vertical, 8)
                 case .allExceptKeep:
-                    StringListEditor(title: "Ausnahmen – diese Apps nie schließen",
-                                     items: $profile.appsToKeep, placeholder: "App-Name, z.B. Xcode", kind: .app)
-                }
-                if profile.quitMode == .allExceptKeep {
-                    Toggle("Nur Apps mit offenem Fenster schließen", isOn: $profile.onlyWindowedApps)
+                    Hairline()
+                    StringListEditor(title: "Ausnahmen – diese Apps nie schließen", items: $profile.appsToKeep,
+                                     placeholder: "App-Name, z.B. Xcode", kind: .app)
+                        .padding(.vertical, 8)
+                    Hairline()
+                    SwitchRow(title: "Nur Apps mit offenem Fenster schließen", isOn: $profile.onlyWindowedApps)
                 }
                 if profile.quitMode != .none {
-                    Toggle("Vorher kurz nachfragen (Ja/Nein)", isOn: $profile.confirmBeforeQuit)
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text("Würde gerade beendet werden:").font(.caption.weight(.semibold))
-                            Spacer()
-                            Button("Aktualisieren") { previewTick += 1 }.controlSize(.small)
-                        }
-                        Text(quitPreview.isEmpty ? "– nichts –" : quitPreview.joined(separator: ", "))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    Hairline()
+                    SwitchRow(title: "Vorher nachfragen",
+                              detail: "Die Insel zeigt die Liste, einzelne Apps lassen sich abwählen.",
+                              isOn: $profile.confirmBeforeQuit)
+                    Hairline()
+                    HStack(alignment: .top, spacing: 10) {
+                        Engraved("Würde jetzt schließen", size: 8, color: Theme.textFaint)
+                            .padding(.top, 2)
+                        Text(quitPreview.isEmpty ? "nichts" : quitPreview.joined(separator: ", "))
+                            .font(Theme.sans(11.5))
+                            .foregroundStyle(Theme.textDim)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 6)
+                        IconKey(symbol: "arrow.clockwise", size: 22, help: "Aktualisieren") { previewTick += 1 }
                     }
+                    .padding(.vertical, 8)
                 }
-                Toggle("Alle Finder-Fenster schließen", isOn: $profile.closeFinderWindows)
-            } header: {
-                Text("Aufräumen")
-            } footer: {
-                Text("Apps aus „Öffnen“ und der Fokus-Launcher selbst werden nie beendet. Apps mit ungespeicherten Änderungen fragen vorher selbst nach.")
+                Hairline()
+                SwitchRow(title: "Alle Finder-Fenster schließen", isOn: $profile.closeFinderWindows)
             }
+        }
 
-            Section {
+        Module(number: "C", title: "Öffnen") {
+            VStack(alignment: .leading, spacing: 0) {
                 AppLaunchListEditor(items: $profile.appsToOpen)
-                Toggle("Später-lesen-Einträge aus der Inbox öffnen", isOn: $profile.openReadLater)
-                StringListEditor(title: "Dateien & Ordner (z.B. Vorlesungsskript als PDF)",
-                                 items: $profile.filesToOpen, placeholder: "~/Documents/Uni/Skript.pdf", kind: .file)
-                StringListEditor(title: "Webseiten / Tabs", items: $profile.urlsToOpen,
+                    .padding(.bottom, 8)
+                Hairline()
+                SwitchRow(title: "„Später lesen“ aus der Inbox öffnen", isOn: $profile.openReadLater)
+                Hairline()
+                StringListEditor(title: "Dateien & Ordner", items: $profile.filesToOpen,
+                                 placeholder: "~/Documents/Uni/Skript.pdf", kind: .file)
+                    .padding(.vertical, 8)
+                Hairline()
+                StringListEditor(title: "Webseiten", items: $profile.urlsToOpen,
                                  placeholder: "https://moodle.meine-uni.de", kind: .none)
-                HStack {
-                    TextField("Browser für die Tabs", text: $profile.browser,
-                              prompt: Text("leer = Standard-Browser"))
-                    Button("Auswählen …") {
-                        if let app = Panels.pickApps().first { profile.browser = app }
+                    .padding(.vertical, 8)
+                Hairline()
+                SettingRow(title: "Browser für die Webseiten", detail: "Leer = Standard-Browser") {
+                    HStack(spacing: 6) {
+                        InsetField { PlainField(prompt: "Standard", text: $profile.browser) }
+                            .frame(width: 160)
+                        Button("WÄHLEN") {
+                            if let app = Panels.pickApps().first { profile.browser = app }
+                        }
+                        .buttonStyle(KeyStyle(kind: .normal, height: 26))
                     }
-                }
-            } header: {
-                Text("Öffnen")
-            } footer: {
-                Text("„Vollbild“ und „Maximiert“ brauchen die Berechtigung „Bedienungshilfen“ (siehe Allgemein → Berechtigungen). „Im Hintergrund“ startet die App, ohne dass ein Fenster nach vorne kommt – ideal für Spotify.")
-            }
-
-            Section {
-                Picker("Spotify", selection: $profile.spotifyAction) {
-                    ForEach(SpotifyAction.allCases) { Text($0.label).tag($0) }
-                }
-                if profile.spotifyAction == .play {
-                    TextField("Playlist-Link", text: $profile.spotifyPlaylist,
-                              prompt: Text("https://open.spotify.com/playlist/…"))
-                    if !profile.spotifyPlaylist.isBlank, Spotify.uri(from: profile.spotifyPlaylist) == nil {
-                        Text("Link nicht erkannt").foregroundStyle(.orange).font(.caption)
-                    }
-                }
-            } header: {
-                Text("Musik")
-            } footer: {
-                Text("In Spotify: Playlist → ••• → Teilen → Link zur Playlist kopieren, dann hier einfügen.")
-            }
-
-            Section {
-                TextField("Kurzbefehl ausführen", text: $profile.shortcutName,
-                          prompt: Text("Name eines Kurzbefehls, z.B. Uni-Fokus an"))
-                Toggle("Pomodoro neu starten", isOn: $profile.startPomodoro)
-                Toggle("Pomodoro stoppen", isOn: $profile.stopPomodoro)
-            } header: {
-                Text("Extras")
-            } footer: {
-                Text("Tipp: Leg in der Kurzbefehle-App einen Kurzbefehl mit der Aktion „Fokus festlegen“ an. So schaltet das Profil auch „Nicht stören“ ein.")
-            }
-
-            Section {
-                HStack {
-                    Button {
-                        state.runProfile(id: profile.id)
-                    } label: {
-                        Label("Profil jetzt ausführen", systemImage: "play.fill")
-                    }
-                    Spacer()
-                    Button("Profil löschen", role: .destructive) { confirmDelete = true }
                 }
             }
         }
-        .formStyle(.grouped)
-        .navigationTitle(profile.name)
-        .confirmationDialog("„\(profile.name)“ wirklich löschen?", isPresented: $confirmDelete) {
-            Button("Löschen", role: .destructive, action: onDelete)
+
+        Module(number: "D", title: "Musik & Extras") {
+            VStack(alignment: .leading, spacing: 0) {
+                SettingRow(title: "Spotify") {
+                    SegmentKeys(options: [(value: SpotifyAction.none, label: "NICHTS"),
+                                          (value: SpotifyAction.play, label: "PLAYLIST"),
+                                          (value: SpotifyAction.pause, label: "PAUSIEREN")],
+                                selection: $profile.spotifyAction)
+                }
+                if profile.spotifyAction == .play {
+                    Hairline()
+                    SettingRow(title: "Playlist-Link",
+                               detail: !profile.spotifyPlaylist.isBlank && Spotify.uri(from: profile.spotifyPlaylist) == nil
+                                   ? "Link nicht erkannt" : "Spotify: Playlist → ••• → Teilen → Link kopieren") {
+                        InsetField { PlainField(prompt: "https://open.spotify.com/playlist/…", text: $profile.spotifyPlaylist) }
+                            .frame(width: 300)
+                    }
+                }
+                Hairline()
+                SettingRow(title: "Kurzbefehl ausführen",
+                           detail: "Z.B. ein Kurzbefehl mit „Fokus festlegen“ für „Nicht stören“.") {
+                    InsetField { PlainField(prompt: "Name des Kurzbefehls", text: $profile.shortcutName) }
+                        .frame(width: 230)
+                }
+                Hairline()
+                SwitchRow(title: "Timer neu starten", isOn: $profile.startPomodoro)
+                Hairline()
+                SwitchRow(title: "Timer stoppen", isOn: $profile.stopPomodoro)
+            }
+        }
+
+        HStack {
+            Spacer()
+            if confirmDelete {
+                Text("„\(profile.name)“ wirklich löschen?")
+                    .font(Theme.sans(12))
+                    .foregroundStyle(Theme.textDim)
+                Button("ABBRECHEN") { confirmDelete = false }
+                    .buttonStyle(KeyStyle(kind: .normal, height: 26))
+                Button("LÖSCHEN", action: onDelete)
+                    .buttonStyle(KeyStyle(kind: .danger, height: 26))
+            } else {
+                Button("PROFIL LÖSCHEN") { confirmDelete = true }
+                    .buttonStyle(KeyStyle(kind: .quiet, height: 26))
+            }
         }
     }
 }
 
 // MARK: - Bausteine
 
-/// Liste der Apps, die ein Profil öffnet – jeweils mit Fenster-Modus (Normal, Maximiert, Vollbild, Hintergrund).
+/// Liste der Apps, die ein Profil öffnet – jeweils mit Fenster-Modus.
 struct AppLaunchListEditor: View {
     @Binding var items: [AppLaunch]
 
+    private static let modes: [(value: WindowMode, label: String)] = [
+        (value: .normal, label: "NORMAL"), (value: .maximized, label: "MAX"),
+        (value: .fullscreen, label: "VOLLBILD"), (value: .background, label: "HINTERGR."),
+    ]
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Apps öffnen").font(.subheadline.weight(.semibold))
+            Engraved("Apps öffnen", size: 8, color: Theme.textFaint)
             ForEach(Array(items.indices), id: \.self) { index in
-                HStack {
-                    TextField("", text: nameBinding(at: index), prompt: Text("App-Name, z.B. Goodnotes"))
-                        .textFieldStyle(.roundedBorder)
-                    Picker("", selection: modeBinding(at: index)) {
-                        ForEach(WindowMode.allCases) { Text($0.label).tag($0) }
-                    }
-                    .labelsHidden()
-                    .frame(width: 150)
-                    Button {
+                HStack(spacing: 6) {
+                    LED(color: Theme.snapshotMode || AppLocator.find(nameBinding(at: index).wrappedValue) != nil
+                            ? Theme.ok : Theme.warn,
+                        isOn: !nameBinding(at: index).wrappedValue.isBlank, size: 6)
+                        .help("Grün = App gefunden")
+                    InsetField { PlainField(prompt: "App-Name, z.B. Goodnotes", text: nameBinding(at: index)) }
+                    SegmentKeys(options: Self.modes, selection: modeBinding(at: index))
+                    IconKey(symbol: "minus", size: 24, kind: .quiet, help: "Entfernen") {
                         if index < items.count { items.remove(at: index) }
-                    } label: {
-                        Image(systemName: "minus.circle.fill").foregroundStyle(.red)
                     }
-                    .buttonStyle(.borderless)
                 }
             }
-            HStack(spacing: 12) {
-                Button {
-                    items.append(AppLaunch(name: ""))
-                } label: {
-                    Label("Eintrag", systemImage: "plus")
-                }
-                Button("App auswählen …") {
+            HStack(spacing: 6) {
+                Button("+ EINTRAG") { items.append(AppLaunch(name: "")) }
+                    .buttonStyle(KeyStyle(kind: .normal, height: 24))
+                Button("APP WÄHLEN …") {
                     items.append(contentsOf: Panels.pickApps().map { AppLaunch(name: $0) })
                 }
-                Menu("Laufende Apps") {
-                    ForEach(AppLocator.runningAppNames, id: \.self) { name in
-                        Button(name) { items.append(AppLaunch(name: name)) }
-                    }
-                }
-                .fixedSize()
+                .buttonStyle(KeyStyle(kind: .normal, height: 24))
+                RunningAppsMenu { items.append(AppLaunch(name: $0)) }
+                Spacer()
+                Engraved("Vollbild und Max brauchen Bedienungshilfen", size: 7.5, color: Theme.textFaint)
             }
-            .buttonStyle(.borderless)
-            .controlSize(.small)
         }
-        .padding(.vertical, 2)
     }
 
     private func nameBinding(at index: Int) -> Binding<String> {
@@ -408,34 +884,24 @@ struct AppLaunchListEditor: View {
     }
 }
 
-struct HotKeyEditor: View {
-    let title: String
-    @Binding var spec: HotKeySpec
+/// Menü mit den gerade laufenden Apps.
+struct RunningAppsMenu: View {
+    let onPick: (String) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Toggle(title, isOn: $spec.enabled)
-            if spec.enabled {
-                HStack(spacing: 6) {
-                    Toggle("⌃", isOn: $spec.control).help("Control")
-                    Toggle("⌥", isOn: $spec.option).help("Option (Alt)")
-                    Toggle("⇧", isOn: $spec.shift).help("Shift")
-                    Toggle("⌘", isOn: $spec.command).help("Command")
-                    Text("+")
-                    Picker("", selection: $spec.key) {
-                        ForEach(HotKeySpec.availableKeys, id: \.self) { Text($0).tag($0) }
-                    }
-                    .labelsHidden()
-                    .frame(width: 70)
-                    Spacer()
-                    Text(spec.display).font(.body.monospaced()).foregroundStyle(.secondary)
+        if Theme.snapshotMode {
+            Button("LAUFENDE APPS ▾") {}
+                .buttonStyle(KeyStyle(kind: .normal, height: 24))
+        } else {
+            Menu {
+                ForEach(AppLocator.runningAppNames, id: \.self) { name in
+                    Button(name) { onPick(name) }
                 }
-                .toggleStyle(.button)
-                if !spec.hasModifier {
-                    Text("Bitte mindestens eine Taste wie ⌘ oder ⌥ auswählen.")
-                        .font(.caption).foregroundStyle(.orange)
-                }
+            } label: {
+                Text("Laufende Apps")
             }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
         }
     }
 }
@@ -443,51 +909,40 @@ struct HotKeyEditor: View {
 struct StringListEditor: View {
     enum Kind { case app, file, none }
 
-    let title: String
+    var title: String? = nil
     @Binding var items: [String]
     let placeholder: String
     let kind: Kind
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.subheadline.weight(.semibold))
+            if let title {
+                Engraved(title, size: 8, color: Theme.textFaint)
+            }
             ForEach(Array(items.indices), id: \.self) { index in
-                HStack {
-                    TextField("", text: binding(at: index), prompt: Text(placeholder))
-                        .textFieldStyle(.roundedBorder)
-                    Button {
+                HStack(spacing: 6) {
+                    InsetField { PlainField(prompt: placeholder, text: binding(at: index)) }
+                    IconKey(symbol: "minus", size: 24, kind: .quiet, help: "Entfernen") {
                         if index < items.count { items.remove(at: index) }
-                    } label: {
-                        Image(systemName: "minus.circle.fill").foregroundStyle(.red)
                     }
-                    .buttonStyle(.borderless)
                 }
             }
-            HStack(spacing: 12) {
-                Button {
-                    items.append("")
-                } label: {
-                    Label("Eintrag", systemImage: "plus")
-                }
+            HStack(spacing: 6) {
+                Button("+ EINTRAG") { items.append("") }
+                    .buttonStyle(KeyStyle(kind: .normal, height: 24))
                 switch kind {
                 case .app:
-                    Button("App auswählen …") { items.append(contentsOf: Panels.pickApps()) }
-                    Menu("Laufende Apps") {
-                        ForEach(AppLocator.runningAppNames, id: \.self) { name in
-                            Button(name) { items.append(name) }
-                        }
-                    }
-                    .fixedSize()
+                    Button("APP WÄHLEN …") { items.append(contentsOf: Panels.pickApps()) }
+                        .buttonStyle(KeyStyle(kind: .normal, height: 24))
+                    RunningAppsMenu { items.append($0) }
                 case .file:
-                    Button("Datei auswählen …") { items.append(contentsOf: Panels.pickFiles()) }
+                    Button("DATEI WÄHLEN …") { items.append(contentsOf: Panels.pickFiles()) }
+                        .buttonStyle(KeyStyle(kind: .normal, height: 24))
                 case .none:
                     EmptyView()
                 }
             }
-            .buttonStyle(.borderless)
-            .controlSize(.small)
         }
-        .padding(.vertical, 2)
     }
 
     private func binding(at index: Int) -> Binding<String> {
@@ -495,54 +950,5 @@ struct StringListEditor: View {
             get: { index < items.count ? items[index] : "" },
             set: { if index < items.count { items[index] = $0 } }
         )
-    }
-}
-
-// MARK: - Updates
-
-struct UpdateSection: View {
-    @EnvironmentObject private var state: AppState
-    @ObservedObject private var updater = Updater.shared
-
-    private var statusText: String {
-        switch updater.phase {
-        case .idle: return "Noch nicht geprüft"
-        case .checking: return "Prüfe …"
-        case .upToDate: return "Aktuell ✓"
-        case .available(let v): return "Version \(v) verfügbar"
-        case .installing(let v): return "Installiere \(v) …"
-        case .failed(let text): return "Fehler: \(text)"
-        }
-    }
-
-    private var updateAvailable: Bool {
-        if case .available = updater.phase { return true }
-        return false
-    }
-
-    var body: some View {
-        Section {
-            LabeledContent("Installierte Version", value: Updater.currentVersion)
-            LabeledContent("Status", value: statusText)
-            Toggle("Updates automatisch installieren", isOn: $state.config.autoUpdate)
-            HStack {
-                Button("Jetzt nach Updates suchen") { updater.check(userInitiated: true) }
-                if updateAvailable {
-                    Button("Jetzt aktualisieren") { updater.install() }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!Updater.canInstall)
-                }
-            }
-            TextField("Update-Quelle (GitHub besitzer/repo)", text: $state.config.updateRepo)
-            if !Updater.canInstall {
-                Text("Automatische Updates funktionieren nur, wenn die App im Programme-Ordner liegt (nicht beim Start aus Xcode).")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-            }
-        } header: {
-            Text("Updates")
-        } footer: {
-            Text("Die App holt neue Versionen kostenlos von GitHub, prüft die Prüfsumme und startet sich danach neu. Während ein Pomodoro läuft, wird nicht automatisch aktualisiert.")
-        }
     }
 }

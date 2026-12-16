@@ -1,0 +1,68 @@
+# Prüft jeden Stand auf einem Mac von GitHub, bevor er ausgeliefert wird:
+# Selbsttest der Rechenlogik, Build mit build.sh, Build des Xcode-Projekts und Vorschaubilder der Oberfläche.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Zwei Mac-Sorten von GitHub (Apple-Chip und Intel). Die Vorschaubilder entstehen nur auf dem Apple-Chip:
+    # Der Intel-Mac von GitHub hat keine Grafikkarte, dort bricht das Zeichnen ab.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Selbsttest der Rechenlogik
+        run: ./build.sh test
+
+      - name: App bauen (build.sh)
+        run: |
+          ./build.sh
+          codesign --verify --verbose build/FokusLauncher.app
+
+      - name: Vorschaubilder der Oberfläche zeichnen
+        if: matrix.os == 'macos-15'
+        run: |
+          mkdir -p build/vorschau build/vorschau-daten
+          FOKUS_DATA_DIR="$PWD/build/vorschau-daten" \
+            build/FokusLauncher.app/Contents/MacOS/FokusLauncher --snapshot "$PWD/build/vorschau"
+          ls -la build/vorschau
+
+      - name: Vorschaubilder aufheben
+        if: always() && matrix.os == 'macos-15'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vorschaubilder-${{ matrix.os }}
+          path: build/vorschau
+          if-no-files-found: warn
+
+      - name: Vorschaubilder ins Protokoll schreiben
+        if: always() && matrix.os == 'macos-15'
+        run: |
+          shopt -s nullglob
+          for f in build/vorschau/*.png; do
+            sips -s format jpeg -s formatOptions 72 "$f" --out "${f%.png}.jpg" >/dev/null
+            echo "@@BILD ${f##*/}"
+            base64 -i "${f%.png}.jpg" | fold -w 160
+            echo "@@ENDE"
+          done
+
+      - name: Xcode-Projekt bauen
+        run: |
+          set -o pipefail
+          xcodebuild -project FokusLauncher.xcodeproj -target FokusLauncher -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO SYMROOT="$PWD/build/xcode" build | tail -n 40

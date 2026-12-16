@@ -20,6 +20,10 @@ final class WindowManager {
                               backing: .buffered, defer: false)
             window.title = title
             window.isReleasedWhenClosed = false
+            // Dunkles Gehäuse wie die Insel
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.backgroundColor = Theme.nsBody
+            window.titlebarAppearsTransparent = true
             window.contentViewController = NSHostingController(rootView: content())
             window.setContentSize(size)
             window.center()
