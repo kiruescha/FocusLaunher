@@ -16,7 +16,8 @@ concurrency:
 
 jobs:
   build:
-    # Zwei Mac-Sorten von GitHub (Apple-Chip und Intel): Ist eine Warteschlange voll, liefert die andere das Ergebnis.
+    # Zwei Mac-Sorten von GitHub (Apple-Chip und Intel). Die Vorschaubilder entstehen nur auf dem Apple-Chip:
+    # Der Intel-Mac von GitHub hat keine Grafikkarte, dort bricht das Zeichnen ab.
     strategy:
       fail-fast: false
       matrix:
@@ -34,6 +35,7 @@ jobs:
           codesign --verify --verbose build/FokusLauncher.app
 
       - name: Vorschaubilder der Oberfläche zeichnen
+        if: matrix.os == 'macos-15'
         run: |
           mkdir -p build/vorschau build/vorschau-daten
           FOKUS_DATA_DIR="$PWD/build/vorschau-daten" \
@@ -41,7 +43,7 @@ jobs:
           ls -la build/vorschau
 
       - name: Vorschaubilder aufheben
-        if: always()
+        if: always() && matrix.os == 'macos-15'
         uses: actions/upload-artifact@v4
         with:
           name: Vorschaubilder-${{ matrix.os }}
@@ -49,7 +51,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Vorschaubilder ins Protokoll schreiben
-        if: always()
+        if: always() && matrix.os == 'macos-15'
         run: |
           shopt -s nullglob
           for f in build/vorschau/*.png; do
