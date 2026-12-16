@@ -16,7 +16,12 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    # Zwei Mac-Sorten von GitHub (Apple-Chip und Intel): Ist eine Warteschlange voll, liefert die andere das Ergebnis.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -39,7 +44,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Vorschaubilder
+          name: Vorschaubilder-${{ matrix.os }}
           path: build/vorschau
           if-no-files-found: warn
 
