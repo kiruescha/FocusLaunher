@@ -456,32 +456,47 @@ struct TickDial: View {
 
     var body: some View {
         Canvas { context, size in
-            let side = min(size.width, size.height)
-            let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let outer = side / 2 - 1
-            let lit = Int((max(0, min(1, progress)) * 60).rounded(.down))
-            for i in 0..<60 {
-                let major = i % 5 == 0
-                let angle = Double(i) / 60 * 2 * .pi - .pi / 2
-                let inner = outer - (major ? side * 0.11 : side * 0.06)
-                var path = Path()
-                path.move(to: CGPoint(x: center.x + cos(angle) * inner, y: center.y + sin(angle) * inner))
-                path.addLine(to: CGPoint(x: center.x + cos(angle) * outer, y: center.y + sin(angle) * outer))
-                let on = active && i < lit
-                let shade: Color = on ? color : (major ? Theme.textFaint : Theme.line)
-                context.stroke(path, with: .color(shade), style: StrokeStyle(lineWidth: major ? 1.6 : 1.1, lineCap: .butt))
-            }
-            // Zeiger: kurzer Strich an der aktuellen Position
-            if active {
-                let angle = max(0, min(1, progress)) * 2 * .pi - .pi / 2
-                let r1 = outer - side * 0.17
-                let r2 = outer + 0.5
-                var hand = Path()
-                hand.move(to: CGPoint(x: center.x + cos(angle) * r1, y: center.y + sin(angle) * r1))
-                hand.addLine(to: CGPoint(x: center.x + cos(angle) * r2, y: center.y + sin(angle) * r2))
-                context.stroke(hand, with: .color(Theme.text), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-            }
+            draw(in: context, size: size)
         }
+    }
+
+    private func point(_ center: CGPoint, _ angle: CGFloat, _ radius: CGFloat) -> CGPoint {
+        CGPoint(x: center.x + CGFloat(cos(Double(angle))) * radius,
+                y: center.y + CGFloat(sin(Double(angle))) * radius)
+    }
+
+    private func draw(in context: GraphicsContext, size: CGSize) {
+        let side: CGFloat = min(size.width, size.height)
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let outer: CGFloat = side / 2 - 1
+        let clamped: Double = max(0, min(1, progress))
+        let lit = Int((clamped * 60).rounded(.down))
+        let quarter = CGFloat.pi / 2
+
+        for i in 0..<60 {
+            let major = i % 5 == 0
+            let angle: CGFloat = CGFloat(i) / 60 * 2 * CGFloat.pi - quarter
+            let tick: CGFloat = major ? side * 0.11 : side * 0.06
+            var path = Path()
+            path.move(to: point(center, angle, outer - tick))
+            path.addLine(to: point(center, angle, outer))
+            let shade: Color
+            if active && i < lit {
+                shade = color
+            } else {
+                shade = major ? Theme.textFaint : Theme.line
+            }
+            let width: CGFloat = major ? 1.6 : 1.1
+            context.stroke(path, with: .color(shade), style: StrokeStyle(lineWidth: width, lineCap: .butt))
+        }
+
+        // Zeiger: kurzer Strich an der aktuellen Position
+        guard active else { return }
+        let angle: CGFloat = CGFloat(clamped) * 2 * CGFloat.pi - quarter
+        var hand = Path()
+        hand.move(to: point(center, angle, outer - side * 0.17))
+        hand.addLine(to: point(center, angle, outer + 0.5))
+        context.stroke(hand, with: .color(Theme.text), style: StrokeStyle(lineWidth: 2, lineCap: .round))
     }
 }
 
